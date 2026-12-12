@@ -1,0 +1,66 @@
+"""Application configuration loaded from environment variables and .env."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import List
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(BACKEND_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: str = "local"
+    app_port: int = 8000
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    neo4j_uri: str = "bolt://127.0.0.1:7687"
+    neo4j_database: str = "neo4j"
+    neo4j_read_user: str = "neo4j"
+    neo4j_read_password: str = ""
+    neo4j_write_user: str = "neo4j"
+    neo4j_write_password: str = ""
+
+    graph_max_depth: int = Field(default=5, ge=1, le=10)
+    graph_max_nodes: int = Field(default=200, ge=10, le=1000)
+    graph_query_timeout_sec: float = Field(default=10.0, ge=1.0, le=60.0)
+
+    ai_provider: str = "ollama"
+    ai_timeout_sec: float = Field(default=45.0, ge=5.0, le=180.0)
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5-coder:7b"
+    hosted_ai_base_url: str = "https://api.openai.com/v1"
+    hosted_ai_api_key: str = ""
+    hosted_ai_model: str = "gpt-4o-mini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+
+    ingest_api_key: str = ""
+    rate_limit_per_minute: int = Field(default=60, ge=5, le=1000)
+
+    cobol_parser_jar: str = str(BACKEND_ROOT.parent / "parser" / "target" / "cognivex-cobol-parser.jar")
+    cobol_max_file_bytes: int = Field(default=1_048_576, ge=1024, le=10_485_760)
+
+    @property
+    def cors_origin_list(self) -> List[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def resolved_parser_jar(self) -> Path:
+        p = Path(self.cobol_parser_jar)
+        if p.is_absolute():
+            return p
+        return (BACKEND_ROOT / p).resolve()
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

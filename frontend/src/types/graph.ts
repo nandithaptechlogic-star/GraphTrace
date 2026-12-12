@@ -1,0 +1,162 @@
+export type AbstractionLevel =
+  | 'enterprise'
+  | 'system'
+  | 'program'
+  | 'section'
+  | 'paragraph'
+  | 'variable';
+
+export type NodeType =
+  | 'Enterprise'
+  | 'System'
+  | 'Program'
+  | 'Section'
+  | 'Paragraph'
+  | 'Variable'
+  | 'File'
+  | 'BusinessRule';
+
+export interface GraphNode {
+  id: string;
+  label: string;
+  nodeType: NodeType | string;
+  properties: Record<string, unknown>;
+}
+
+export interface GraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  type: string;
+  properties: Record<string, unknown>;
+}
+
+export interface SubgraphResponse {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  truncated?: boolean;
+  level?: string;
+  programFilter?: string | null;
+}
+
+export interface GraphStats {
+  totalNodes: number;
+  totalEdges: number;
+  isEmpty: boolean;
+  nodesByType: Record<string, number>;
+  edgesByType: Record<string, number>;
+}
+
+export interface RelatedEntity {
+  relType: string;
+  relProps: Record<string, unknown>;
+  node: GraphNode;
+}
+
+export interface SourceSnippetLine {
+  line: number;
+  text: string;
+}
+
+export interface NodeDetails {
+  node: GraphNode;
+  outgoing: RelatedEntity[];
+  incoming: RelatedEntity[];
+  sourceSnippet: {
+    file: string;
+    lines: SourceSnippetLine[];
+  } | null;
+}
+
+export interface HealthResponse {
+  status: string;
+  service: string;
+  ai_provider: string;
+  neo4j: {
+    connected: boolean;
+    database: string;
+    uri_scheme?: string;
+    error?: string;
+  };
+}
+
+export interface Neo4jConnectionInfo {
+  connected: boolean;
+  database: string;
+  uri_scheme?: string;
+  readAccessMode: string;
+  readUser?: string;
+  constraintsCount: number;
+  labels: Array<{ label: string; count: number }>;
+  relationshipTypes: Array<{ type: string; count: number }>;
+  error?: string;
+}
+
+export interface IngestFileResult {
+  file: string;
+  programId?: string;
+  system?: string;
+  status: 'ok' | 'error';
+  validationStatus?: string;
+  error?: string;
+  counts?: Record<string, number>;
+  unsupportedConstructs?: Array<Record<string, unknown>>;
+}
+
+export interface IngestResponse {
+  processed: number;
+  succeeded: number;
+  failed: number;
+  results: IngestFileResult[];
+}
+
+export interface ImpactedItem {
+  node: GraphNode;
+  distance: number;
+  impactKind: 'direct' | 'indirect';
+  direction: 'upstream' | 'downstream';
+  paths: Array<{
+    nodes: string[];
+    relTypes: string[];
+    evidence: Array<{
+      relType: string;
+      sourceFile?: string;
+      startLine?: number;
+      evidence?: string;
+    }>;
+  }>;
+}
+
+export interface ImpactResponse {
+  target: GraphNode;
+  direction: 'upstream' | 'downstream' | 'both';
+  maxDepth: number;
+  cycleDetected: boolean;
+  truncated: boolean;
+  directCount: number;
+  indirectCount: number;
+  upstream: ImpactedItem[];
+  downstream: ImpactedItem[];
+  subgraph: SubgraphResponse;
+  disclaimer: string;
+}
+
+export interface AIQueryResponse {
+  question: string;
+  status: 'ok' | 'ambiguous' | 'unsupported' | 'insufficient_evidence' | 'ai_unavailable';
+  intent: string;
+  approvedTemplate: string;
+  resolvedEntities: GraphNode[];
+  answer: string;
+  evidencePaths: Array<Record<string, unknown>>;
+  citations: Array<{
+    entity: string;
+    nodeType: string;
+    sourceFile?: string;
+    startLine?: number;
+    endLine?: number;
+  }>;
+  subgraph: SubgraphResponse;
+  providerUsed: string;
+  warning?: string | null;
+}

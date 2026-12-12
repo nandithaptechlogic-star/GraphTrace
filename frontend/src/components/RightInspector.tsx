@@ -1,0 +1,378 @@
+import { Activity, Bot, FileCode2, GitFork, Info, Sparkles } from 'lucide-react';
+import type { AIQueryResponse, ImpactResponse, NodeDetails } from '../types/graph';
+
+export type InspectorTab = 'inspect' | 'impact' | 'ai';
+
+interface RightInspectorProps {
+  activeTab: InspectorTab;
+  onTabChange: (tab: InspectorTab) => void;
+  details: NodeDetails | null;
+  detailsLoading: boolean;
+  onNavigateNode: (nodeId: string) => void;
+  onExpandNode: (nodeId: string) => void;
+  impactDirection: 'upstream' | 'downstream' | 'both';
+  impactDepth: number;
+  onImpactDirectionChange: (dir: 'upstream' | 'downstream' | 'both') => void;
+  onImpactDepthChange: (depth: number) => void;
+  onRunImpact: (nodeId: string) => void;
+  impactData: ImpactResponse | null;
+  impactLoading: boolean;
+  aiQuestion: string;
+  onAiQuestionChange: (q: string) => void;
+  onAskAi: () => void;
+  aiResponse: AIQueryResponse | null;
+  aiLoading: boolean;
+}
+
+export function RightInspector({
+  activeTab,
+  onTabChange,
+  details,
+  detailsLoading,
+  onNavigateNode,
+  onExpandNode,
+  impactDirection,
+  impactDepth,
+  onImpactDirectionChange,
+  onImpactDepthChange,
+  onRunImpact,
+  impactData,
+  impactLoading,
+  aiQuestion,
+  onAiQuestionChange,
+  onAskAi,
+  aiResponse,
+  aiLoading,
+}: RightInspectorProps) {
+  const node = details?.node;
+  const props = node?.properties ?? {};
+
+  return (
+    <aside className="inspector-rail">
+      <div className="tab-bar">
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'inspect' ? 'active' : ''}`}
+          onClick={() => onTabChange('inspect')}
+        >
+          <Info size={14} /> Details
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'impact' ? 'active' : ''}`}
+          onClick={() => onTabChange('impact')}
+        >
+          <Activity size={14} /> Impact
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'ai' ? 'active' : ''}`}
+          onClick={() => onTabChange('ai')}
+        >
+          <Bot size={14} /> AI Insights
+        </button>
+      </div>
+
+      <div className="inspector-body">
+        {activeTab === 'inspect' && (
+          <>
+            {detailsLoading && <div className="muted-box">Loading entity details from Neo4j...</div>}
+            {!detailsLoading && !node && (
+              <div className="muted-box">
+                Select any node on the graph canvas to inspect its COBOL metadata, relationships, and source provenance.
+              </div>
+            )}
+            {!detailsLoading && node && details && (
+              <div className="stack-md">
+                <div className="entity-header">
+                  <span className="badge-type">{node.nodeType}</span>
+                  <h3>{node.label}</h3>
+                  {typeof props.cobolKind === 'string' && (
+                    <div className="semantic-note">
+                      COBOL Execution Unit ({props.cobolKind}) — distinct from a conventional function.
+                    </div>
+                  )}
+                </div>
+
+                <div className="action-row">
+                  <button type="button" className="btn-secondary-sm" onClick={() => onExpandNode(node.id)}>
+                    <GitFork size={14} /> Expand Neighbors
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary-sm"
+                    onClick={() => {
+                      onTabChange('impact');
+                      onRunImpact(node.id);
+                    }}
+                  >
+                    <Activity size={14} /> Analyze Impact
+                  </button>
+                </div>
+
+                <div className="kv-card">
+                  <div className="kv-title">Source Provenance</div>
+                  <div className="kv-grid">
+                    <span>Source File</span>
+                    <strong>{String(props.sourceFile ?? 'N/A')}</strong>
+                    <span>Lines</span>
+                    <strong>
+                      {props.startLine
+                        ? `${props.startLine}${props.endLine ? `–${props.endLine}` : ''}`
+                        : props.lineCount
+                          ? `1–${props.lineCount} (${props.lineCount} lines)`
+                          : 'N/A'}
+                    </strong>
+                    <span>Parser</span>
+                    <strong>{String(props.extractionMethod ?? 'Neo4j Graph')}</strong>
+                    <span>Status</span>
+                    <strong>{String(props.validationStatus ?? 'validated')}</strong>
+                    {Boolean(props.picture) && (
+                      <>
+                        <span>PIC Clause</span>
+                        <strong>{String(props.picture)}</strong>
+                      </>
+                    )}
+                    {Boolean(props.storageSection) && (
+                      <>
+                        <span>Storage</span>
+                        <strong>{String(props.storageSection)}</strong>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {details.sourceSnippet && (
+                  <div className="kv-card">
+                    <div className="kv-title">
+                      <FileCode2 size={14} /> Source Evidence ({details.sourceSnippet.file})
+                    </div>
+                    <pre className="code-snippet">
+                      {details.sourceSnippet.lines.map((l) => `${String(l.line).padStart(4, ' ')} | ${l.text}`).join('\n')}
+                    </pre>
+                  </div>
+                )}
+
+                <div className="kv-card">
+                  <div className="kv-title">Outgoing ({details.outgoing.length})</div>
+                  {details.outgoing.length === 0 ? (
+                    <div className="muted-text">No outgoing relationships.</div>
+                  ) : (
+                    <ul className="rel-list">
+                      {details.outgoing.map((r, i) => (
+                        <li key={`${r.relType}-${r.node.id}-${i}`}>
+                          <button type="button" onClick={() => onNavigateNode(r.node.id)}>
+                            <span className="rel-pill">{r.relType}</span>
+                            <span className="truncate">{r.node.label}</span>
+                            <span className="muted-tag">{r.node.nodeType}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="kv-card">
+                  <div className="kv-title">Incoming ({details.incoming.length})</div>
+                  {details.incoming.length === 0 ? (
+                    <div className="muted-text">No incoming relationships.</div>
+                  ) : (
+                    <ul className="rel-list">
+                      {details.incoming.map((r, i) => (
+                        <li key={`${r.relType}-${r.node.id}-${i}`}>
+                          <button type="button" onClick={() => onNavigateNode(r.node.id)}>
+                            <span className="rel-pill in">{r.relType}</span>
+                            <span className="truncate">{r.node.label}</span>
+                            <span className="muted-tag">{r.node.nodeType}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === 'impact' && (
+          <div className="stack-md">
+            <div className="kv-card">
+              <div className="kv-title">Dependency & Change Impact</div>
+              <div className="impact-controls">
+                <label className="field-label">Direction</label>
+                <select
+                  className="select-full"
+                  value={impactDirection}
+                  onChange={(e) =>
+                    onImpactDirectionChange(e.target.value as 'upstream' | 'downstream' | 'both')
+                  }
+                >
+                  <option value="both">Both Upstream & Downstream</option>
+                  <option value="upstream">Upstream (What feeds / calls this)</option>
+                  <option value="downstream">Downstream (What this impacts)</option>
+                </select>
+                <label className="field-label" style={{ marginTop: 8 }}>
+                  Max Traversal Depth ({impactDepth} hops)
+                </label>
+                <input
+                  type="range"
+                  min={1}
+                  max={5}
+                  value={impactDepth}
+                  onChange={(e) => onImpactDepthChange(Number(e.target.value))}
+                />
+                <button
+                  type="button"
+                  className="btn-primary-sm"
+                  disabled={!node || impactLoading}
+                  onClick={() => node && onRunImpact(node.id)}
+                  style={{ marginTop: 8 }}
+                >
+                  {impactLoading ? 'Analyzing...' : node ? `Run Impact on ${node.label}` : 'Select a Node First'}
+                </button>
+              </div>
+            </div>
+
+            {impactData && (
+              <>
+                <div className="impact-summary-grid">
+                  <div className="stat-box">
+                    <span className="stat-num">{impactData.directCount}</span>
+                    <span className="stat-lbl">Direct (1 hop)</span>
+                  </div>
+                  <div className="stat-box">
+                    <span className="stat-num">{impactData.indirectCount}</span>
+                    <span className="stat-lbl">Indirect (2+ hops)</span>
+                  </div>
+                </div>
+
+                {impactData.cycleDetected && (
+                  <div className="warn-box">
+                    Cycle detected in static graph paths — traversal terminated safely without infinite recursion.
+                  </div>
+                )}
+
+                <div className="kv-card">
+                  <div className="kv-title">Upstream Dependents ({impactData.upstream.length})</div>
+                  {impactData.upstream.length === 0 ? (
+                    <div className="muted-text">None found within depth limit.</div>
+                  ) : (
+                    <ul className="rel-list">
+                      {impactData.upstream.map((item) => (
+                        <li key={`up-${item.node.id}`}>
+                          <button type="button" onClick={() => onNavigateNode(item.node.id)}>
+                            <span className={`rel-pill ${item.impactKind === 'direct' ? 'direct' : 'indirect'}`}>
+                              {item.impactKind} ({item.distance}h)
+                            </span>
+                            <span className="truncate">{item.node.label}</span>
+                            <span className="muted-tag">{item.node.nodeType}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="kv-card">
+                  <div className="kv-title">Downstream Impacted ({impactData.downstream.length})</div>
+                  {impactData.downstream.length === 0 ? (
+                    <div className="muted-text">None found within depth limit.</div>
+                  ) : (
+                    <ul className="rel-list">
+                      {impactData.downstream.map((item) => (
+                        <li key={`down-${item.node.id}`}>
+                          <button type="button" onClick={() => onNavigateNode(item.node.id)}>
+                            <span className={`rel-pill ${item.impactKind === 'direct' ? 'direct' : 'indirect'}`}>
+                              {item.impactKind} ({item.distance}h)
+                            </span>
+                            <span className="truncate">{item.node.label}</span>
+                            <span className="muted-tag">{item.node.nodeType}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="disclaimer-box">{impactData.disclaimer}</div>
+              </>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'ai' && (
+          <div className="stack-md">
+            <div className="kv-card">
+              <div className="kv-title">
+                <Sparkles size={14} /> Grounded Natural-Language Query
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onAskAi();
+                }}
+                className="stack-sm"
+              >
+                <textarea
+                  rows={3}
+                  placeholder="Ask e.g.: Which programs depend on AUDITLOG? or Where is CUST-CREDIT-SCORE used?"
+                  value={aiQuestion}
+                  onChange={(e) => onAiQuestionChange(e.target.value)}
+                />
+                <button type="submit" className="btn-primary-sm" disabled={aiLoading || !aiQuestion.trim()}>
+                  {aiLoading ? 'Querying Graph & AI...' : 'Ask CogniVex AI'}
+                </button>
+              </form>
+              <div className="prompt-chips">
+                {[
+                  'Which programs depend on AUDITLOG?',
+                  'Which business rules apply in RATECALC?',
+                  'What is affected if ACCT-BALANCE changes?',
+                  'Which programs read or write LOANLEDG.DAT?',
+                ].map((sample) => (
+                  <button
+                    key={sample}
+                    type="button"
+                    className="prompt-chip"
+                    onClick={() => onAiQuestionChange(sample)}
+                  >
+                    {sample}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {aiResponse && (
+              <div className="kv-card stack-sm">
+                <div className="ai-meta-row">
+                  <span className="badge-type">{aiResponse.intent}</span>
+                  <span className="muted-tag">Template: {aiResponse.approvedTemplate}</span>
+                </div>
+                {aiResponse.warning && <div className="warn-box">{aiResponse.warning}</div>}
+                <div className="ai-answer">
+                  {aiResponse.answer.replace(/\*\*([^*]+)\*\*/g, '$1')}
+                </div>
+                {aiResponse.citations.length > 0 && (
+                  <>
+                    <div className="kv-title" style={{ marginTop: 6 }}>
+                      Source Evidence Citations ({aiResponse.citations.length})
+                    </div>
+                    <ul className="citation-list">
+                      {aiResponse.citations.map((c, idx) => (
+                        <li key={`${c.entity}-${idx}`}>
+                          <strong>{c.entity}</strong> ({c.nodeType})
+                          {c.sourceFile ? ` — ${c.sourceFile}${c.startLine ? `:${c.startLine}` : ''}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,87 @@
+"""Read-only API endpoints for interactive graph exploration, search, and provenance."""
+
+from __future__ import annotations
+
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.config import Settings, get_settings
+from app.db.neo4j_client import Neo4jManager
+from app.graph.queries import (
+    expand_node_neighborhood,
+    get_connection_overview,
+    get_graph_stats,
+    get_node_details,
+    get_overview_subgraph,
+    search_entities,
+)
+
+router = APIRouter(prefix="/api/graph", tags=["graph"])
+
+
+def get_db_manager() -> Neo4jManager:
+    from app.main import db_manager
+    return db_manager
+
+
+@router.get("/stats")
+def graph_stats(db: Neo4jManager = Depends(get_db_manager)):
+    return get_graph_stats(db)
+
+
+@router.get("/connection")
+def graph_connection(
+    settings: Settings = Depends(get_settings),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    return get_connection_overview(db, settings)
+
+
+@router.get("/overview")
+def graph_overview(
+    level: str = Query(default="system"),
+    limit: int = Query(default=120, ge=10, le=500),
+    program_id: Optional[str] = Query(default=None),
+    settings: Settings = Depends(get_settings),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    try:
+        return get_overview_subgraph(db, settings, level=level, limit=limit, program_id=program_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/search")
+def graph_search(
+    q: str = Query(..., min_length=1, max_length=120),
+    node_types: Optional[List[str]] = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    settings: Settings = Depends(get_settings),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    return {"query": q, "results": search_entities(db, settings, query=q, node_types=node_types, limit=limit)}
+
+
+@router.get("/expand/{node_id:path}")
+def graph_expand(
+    node_id: str,
+    limit: int = Query(default=50, ge=5, le=200),
+    settings: Settings = Depends(get_settings),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    try:
+        return expand_node_neighborhood(db, settings, node_id=node_id, limit=limit)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/node/{node_id:path}")
+def graph_node_details(
+    node_id: str,
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    try:
+        return get_node_details(db, node_id=node_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
