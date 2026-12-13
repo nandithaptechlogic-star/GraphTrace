@@ -174,6 +174,38 @@ describe('CogniVex App UI & State Regression Suite', () => {
       edgesByType: { CALLS: 5, READS: 4 },
     });
     vi.spyOn(api, 'overview').mockResolvedValue(BASE_OVERVIEW);
+    vi.spyOn(api, 'groups').mockImplementation(async (groupBy: 'system' | 'program') => ({
+      groupBy,
+      offset: 0,
+      limit: 80,
+      hasMore: false,
+      nextOffset: null,
+      groups: [
+        {
+          id: `cluster:${groupBy}:BANKING_CORE`,
+          key: groupBy === 'system' ? 'BANKING_CORE' : 'BATCHSET',
+          label: groupBy === 'system' ? 'BANKING_CORE (12)' : 'BATCHSET (18)',
+          groupBy,
+          nodeCount: groupBy === 'system' ? 12 : 18,
+          programCount: groupBy === 'system' ? 3 : 1,
+          unitCount: 5,
+          systemName: 'BANKING_CORE',
+          sampleTypes: ['Program', 'Paragraph'],
+        },
+      ],
+      clusterSubgraph: {
+        nodes: [
+          {
+            id: `cluster:${groupBy}:BANKING_CORE`,
+            label: groupBy === 'system' ? 'BANKING_CORE (12)' : 'BATCHSET (18)',
+            nodeType: groupBy === 'system' ? 'System' : 'Program',
+            properties: { nodeCount: 12 },
+          },
+        ],
+        edges: [],
+        truncated: false,
+      },
+    }));
     vi.spyOn(api, 'nodeDetails').mockImplementation(async (id: string) =>
       id === NODE_ACCTMGR.id ? DETAILS_ACCTMGR : DETAILS_BATCHSET,
     );
@@ -186,6 +218,9 @@ describe('CogniVex App UI & State Regression Suite', () => {
       nodes: [NODE_ACCTMGR, NODE_BATCHSET],
       edges: BASE_OVERVIEW.edges,
       truncated: false,
+      hasMore: false,
+      offset: 0,
+      nextOffset: null,
     });
   });
 
@@ -225,7 +260,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
     await waitFor(() => {
-      expect(api.expand).toHaveBeenCalledWith(NODE_ACCTMGR.id, 50);
+      expect(api.expand).toHaveBeenCalledWith(NODE_ACCTMGR.id, 50, 0);
       expect(screen.getByRole('heading', { name: 'ACCTMGR' })).toBeInTheDocument();
     });
   });
@@ -360,5 +395,46 @@ describe('CogniVex App UI & State Regression Suite', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('loads cross-page server clusters for Group by System and supports paginated Expand More', async () => {
+    vi.spyOn(api, 'expand').mockImplementation(async (_id, _limit, offset = 0) => ({
+      nodes: [NODE_ACCTMGR, NODE_BATCHSET],
+      edges: BASE_OVERVIEW.edges,
+      truncated: offset === 0,
+      hasMore: offset === 0,
+      offset,
+      nextOffset: offset === 0 ? 50 : null,
+    }));
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const groupSelect = screen.getByLabelText('Group nodes');
+    fireEvent.change(groupSelect, { target: { value: 'system' } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('server-clusters-bar')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'BANKING_CORE (12)' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'BANKING_CORE (12)' }));
+    await waitFor(() => {
+      expect(api.overview).toHaveBeenCalledWith('system', 140, undefined, 0, 'BANKING_CORE');
+    });
+
+    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    fireEvent.change(searchInput, { target: { value: 'ACCTMGR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    await waitFor(() => screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Expand More \(\+50\)/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Expand More \(\+50\)/i }));
+    await waitFor(() => {
+      expect(api.expand).toHaveBeenCalledWith(NODE_ACCTMGR.id, 50, 50);
+    });
   });
 });

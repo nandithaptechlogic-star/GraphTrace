@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
 
     ingest_api_key: str = ""
+    github_token: str = ""
     rate_limit_per_minute: int = Field(default=60, ge=5, le=1000)
 
     cobol_parser_jar: str = str(BACKEND_ROOT.parent / "parser" / "target" / "cognivex-cobol-parser.jar")

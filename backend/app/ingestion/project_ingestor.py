@@ -89,8 +89,6 @@ def discover_and_ingest_project(
             )
 
     copybook_dirs = sorted({p.parent for p in all_files if p.suffix.lower() == ".cpy"})
-    primary_cb_dir = copybook_dirs[0] if copybook_dirs else root_dir
-    extra_cb_dirs = copybook_dirs[1:] if len(copybook_dirs) > 1 else []
 
     project_meta = {
         "origin": origin,
@@ -113,11 +111,13 @@ def discover_and_ingest_project(
 
         if ext in COBOL_PROGRAM_EXTENSIONS:
             try:
+                # Prioritize the program's own directory before sibling copybook directories
+                local_cb_dirs = [fpath.parent] + [d for d in copybook_dirs if d != fpath.parent]
                 parsed = parse_cobol_program(
                     fpath,
-                    copybook_dir=primary_cb_dir,
+                    copybook_dir=local_cb_dirs[0],
                     settings=settings,
-                    extra_copybook_dirs=extra_cb_dirs,
+                    extra_copybook_dirs=local_cb_dirs[1:],
                 )
                 parsed["relativePath"] = rel_path
                 res = ingest_parsed_program(
@@ -290,7 +290,7 @@ def ingest_github_repo(
     if safe_branch and not re.match(r"^[A-Za-z0-9._/][A-Za-z0-9._/\-]{0,119}$", safe_branch):
         raise ProjectIngestionError("Invalid branch or tag name.")
 
-    token = (access_token or "").strip() or None
+    token = ((access_token or "").strip() or (settings.github_token or "").strip()) or None
     if token and ("\n" in token or "\r" in token or "\x00" in token):
         raise ProjectIngestionError("Invalid GitHub access token format.")
 
@@ -335,6 +335,7 @@ def ingest_github_repo(
 
             if proc.returncode != 0:
                 err_msg = _sanitize_token_text((proc.stderr or proc.stdout or "Clone failed").strip(), token)
+                err_msg = re.sub(r"Cloning into '[^']+'\.\.\.\s*", "", err_msg).strip()
                 logger.warning("GitHub clone failed for %s/%s: %s", owner, repo, err_msg)
                 raise ProjectIngestionError(f"Failed to clone GitHub repository: {err_msg}")
         finally:

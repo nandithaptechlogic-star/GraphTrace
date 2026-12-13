@@ -61,3 +61,37 @@ def test_search_expand_and_node_details_with_source_snippet():
     assert cdata["connected"] is True
     assert cdata["readAccessMode"] == "READ_ACCESS"
     assert cdata["constraintsCount"] >= 8
+
+
+def test_stage3_server_clusters_and_system_filter():
+    # Ensure baseline samples are loaded cleanly
+    seed = client.post("/api/ingest/samples", data={"include_schemas": "true"})
+    assert seed.status_code == 200
+
+    grp_sys = client.get("/api/graph/groups?group_by=system&limit=50")
+    assert grp_sys.status_code == 200
+    gbody = grp_sys.json()
+    assert gbody["groupBy"] == "system"
+    keys = {g["key"] for g in gbody["groups"]}
+    assert "LOAN-ORIGINATION" in keys
+    assert "BATCH-SETTLEMENT" in keys
+    assert len(gbody["clusterSubgraph"]["nodes"]) >= 3
+
+    ov_sys = client.get("/api/graph/overview?level=program&system_id=LOAN-ORIGINATION&limit=50")
+    assert ov_sys.status_code == 200
+    ov_nodes = ov_sys.json()["nodes"]
+    prog_labels = {n["label"] for n in ov_nodes if n["nodeType"] == "Program"}
+    assert "ACCTMGR" in prog_labels
+    assert "RATECALC" in prog_labels
+    assert "RPTGEN" not in prog_labels
+    # Verify systemName propagated to child entities (Paragraph/Section/Variable) for Group by System
+    ov_para = client.get("/api/graph/overview?level=paragraph&system_id=LOAN-ORIGINATION&limit=50")
+    assert ov_para.status_code == 200
+    assert any(
+        n["properties"].get("systemName") == "LOAN-ORIGINATION"
+        for n in ov_para.json()["nodes"]
+        if n["nodeType"] == "Paragraph"
+    )
+
+    bad_grp = client.get("/api/graph/groups?group_by=invalid")
+    assert bad_grp.status_code == 400

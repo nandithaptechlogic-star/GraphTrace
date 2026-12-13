@@ -12,6 +12,7 @@ from app.graph.queries import (
     expand_node_neighborhood,
     get_connection_overview,
     get_graph_stats,
+    get_group_clusters,
     get_node_details,
     get_overview_subgraph,
     search_entities,
@@ -44,11 +45,34 @@ def graph_overview(
     limit: int = Query(default=120, ge=10, le=500),
     offset: int = Query(default=0, ge=0, le=50000),
     program_id: Optional[str] = Query(default=None),
+    system_id: Optional[str] = Query(default=None),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
     try:
-        return get_overview_subgraph(db, settings, level=level, limit=limit, offset=offset, program_id=program_id)
+        return get_overview_subgraph(
+            db,
+            settings,
+            level=level,
+            limit=limit,
+            offset=offset,
+            program_id=program_id,
+            system_id=system_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/groups")
+def graph_groups(
+    group_by: str = Query(default="system"),
+    limit: int = Query(default=80, ge=5, le=200),
+    offset: int = Query(default=0, ge=0, le=10000),
+    settings: Settings = Depends(get_settings),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    try:
+        return get_group_clusters(db, settings, group_by=group_by, limit=limit, offset=offset)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

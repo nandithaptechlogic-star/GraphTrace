@@ -59,6 +59,7 @@ def ingest_parsed_sql(
                 "constraints": tbl.get("constraints") or [],
                 "startLine": tbl.get("startLine"),
                 "endLine": tbl.get("endLine"),
+                "snippet": tbl.get("snippet"),
             }
         )
         for col in tbl.get("columns") or []:
@@ -113,6 +114,7 @@ def ingest_parsed_sql(
                 "sysName": sys_name,
                 "startLine": v.get("startLine"),
                 "endLine": v.get("endLine"),
+                "snippet": v.get("snippet"),
             }
         )
         for dep in v.get("dependencies") or []:
@@ -147,6 +149,7 @@ def ingest_parsed_sql(
                 "sysName": sys_name,
                 "startLine": p.get("startLine"),
                 "endLine": p.get("endLine"),
+                "snippet": p.get("snippet"),
             }
         )
         for op in p.get("tableOps") or []:
@@ -187,6 +190,7 @@ def ingest_parsed_sql(
                         t.sourceFile = $source_file,
                         t.startLine = row.startLine,
                         t.endLine = row.endLine,
+                        t.snippet = row.snippet,
                         t.extractionMethod = 'cognivex-sql-ddl:1.1',
                         t.relationshipOrigin = 'declared_ddl',
                         t.projectOrigin = $origin,
@@ -251,9 +255,11 @@ def ingest_parsed_sql(
                     SET v.name = row.name,
                         v.schemaName = row.schemaName,
                         v.qualifiedName = row.qualifiedName,
+                        v.systemName = row.sysName,
                         v.sourceFile = $source_file,
                         v.startLine = row.startLine,
                         v.endLine = row.endLine,
+                        v.snippet = row.snippet,
                         v.extractionMethod = 'cognivex-sql-ddl:1.1',
                         v.nodeType = 'View'
                     MERGE (s)-[:CONTAINS]->(v)
@@ -289,9 +295,11 @@ def ingest_parsed_sql(
                     SET sp.name = row.name,
                         sp.schemaName = row.schemaName,
                         sp.qualifiedName = row.qualifiedName,
+                        sp.systemName = row.sysName,
                         sp.sourceFile = $source_file,
                         sp.startLine = row.startLine,
                         sp.endLine = row.endLine,
+                        sp.snippet = row.snippet,
                         sp.extractionMethod = 'cognivex-sql-ddl:1.1',
                         sp.nodeType = 'StoredProcedure'
                     MERGE (s)-[:CONTAINS]->(sp)

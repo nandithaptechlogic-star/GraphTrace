@@ -41,6 +41,29 @@ export interface SubgraphResponse {
   nextOffset?: number | null;
   level?: string;
   programFilter?: string | null;
+  systemFilter?: string | null;
+}
+
+export interface GroupClusterItem {
+  id: string;
+  key: string;
+  label: string;
+  groupBy: 'system' | 'program';
+  nodeCount: number;
+  programCount: number;
+  unitCount: number;
+  systemName?: string | null;
+  sampleTypes: string[];
+}
+
+export interface GroupClustersResponse {
+  groupBy: 'system' | 'program';
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+  groups: GroupClusterItem[];
+  clusterSubgraph: SubgraphResponse;
 }
 
 export interface GraphStats {

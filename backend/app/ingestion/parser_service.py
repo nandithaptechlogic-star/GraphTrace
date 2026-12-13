@@ -124,14 +124,36 @@ def parse_cobol_program(
             "error": f"Malformed parser JSON output: {stdout[:200]}",
         }
 
-    # Compute stable content hash and extract COPYBOOK references with line numbers.
+    # Compute stable content hash, bounded source snippets, and COPYBOOK references.
+    raw_lines = raw_text.splitlines()
     parsed["sha256"] = hashlib.sha256(raw_text.encode("utf-8", errors="replace")).hexdigest()[:16]
+
+    def _slice_snippet(start_ln: Optional[int], end_ln: Optional[int] = None, max_lines: int = 8) -> Optional[str]:
+        if not start_ln or start_ln < 1 or start_ln > len(raw_lines):
+            return None
+        stop_ln = min(len(raw_lines), end_ln or start_ln, start_ln + max_lines - 1)
+        return "\n".join(raw_lines[start_ln - 1 : stop_ln]) or None
+
+    parsed["programSnippet"] = "\n".join(raw_lines[:10]) if raw_lines else None
+    for sec in parsed.get("sections") or []:
+        if not sec.get("snippet"):
+            sec["snippet"] = _slice_snippet(sec.get("startLine"), sec.get("endLine"))
+    for para in parsed.get("paragraphs") or []:
+        if not para.get("snippet"):
+            para["snippet"] = _slice_snippet(para.get("startLine"), para.get("endLine"))
+    for var in parsed.get("variables") or []:
+        if not var.get("snippet") and (var.get("sourceFile") or source_path.name) == source_path.name:
+            var["snippet"] = _slice_snippet(var.get("startLine"), var.get("startLine"), max_lines=2)
+    for rule in parsed.get("businessRules") or []:
+        if not rule.get("snippet"):
+            rule["snippet"] = _slice_snippet(rule.get("startLine"), rule.get("endLine"), max_lines=6)
+
     copybooks = []
     seen_cb = set()
-    for idx, ln in enumerate(raw_text.splitlines(), 1):
+    for idx, ln in enumerate(raw_lines, 1):
         if len(ln) >= 7 and ln[6] in ("*", "/"):
             continue
-        m = re.search(r"\bCOPY\s+([A-Za-z0-9\-_]+)", ln, flags=re.IGNORECASE)
+        m = re.search(r"""\bCOPY\s+['"]?([A-Za-z0-9\-_]+?)(?:\.cpy)?['"]?(?:\s|\.|$)""", ln, flags=re.IGNORECASE)
         if m:
             cb_name = m.group(1).upper()
             if cb_name not in seen_cb:
@@ -142,6 +164,7 @@ def parse_cobol_program(
                         "name": cb_name,
                         "sourceFile": f"{cb_name}.cpy",
                         "startLine": idx,
+                        "snippet": ln.rstrip(),
                     }
                 )
     parsed["copybooks"] = copybooks

@@ -492,7 +492,14 @@ def _parse_table_item(
 def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> Dict[str, Any]:
     """Parse SQL DDL statements with schema-qualified object identity and nested block handling."""
     raw_text = file_path.read_text(encoding="utf-8", errors="replace")
+    raw_lines = raw_text.splitlines()
     src_name = relative_path or file_path.name
+
+    def _sql_snippet(s_line: int, e_line: int, max_lines: int = 8) -> Optional[str]:
+        if s_line < 1 or s_line > len(raw_lines):
+            return None
+        stop_line = min(len(raw_lines), e_line, s_line + max_lines - 1)
+        return "\n".join(raw_lines[s_line - 1 : stop_line]) or None
 
     tokens = _tokenize_sql(raw_text)
     statements = _split_statements(tokens)
@@ -582,6 +589,7 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
                     "sourceFile": src_name,
                     "startLine": start_line,
                     "endLine": stmt[end_p].line,
+                    "snippet": _sql_snippet(start_line, stmt[end_p].line),
                 }
             )
             continue
@@ -625,6 +633,7 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
                         "sourceFile": src_name,
                         "startLine": start_line,
                         "endLine": end_line,
+                        "snippet": _sql_snippet(start_line, end_line),
                     }
                 )
             continue
@@ -649,6 +658,7 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
                     "sourceFile": src_name,
                     "startLine": start_line,
                     "endLine": end_line,
+                    "snippet": _sql_snippet(start_line, end_line),
                 }
             )
 

@@ -169,6 +169,7 @@ def get_overview_subgraph(
     limit: int = 120,
     offset: int = 0,
     program_id: Optional[str] = None,
+    system_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return a clean, paginated, level-scoped subgraph without dumping entire enterprises."""
     lvl = level.lower()
@@ -178,8 +179,9 @@ def get_overview_subgraph(
     capped_limit = max(10, min(limit, settings.graph_max_nodes))
     safe_offset = max(0, offset)
     prog_filter = program_id.strip().upper() if program_id else None
+    sys_filter = system_id.strip().upper() if system_id else None
 
-    cache_key = ("overview", lvl, capped_limit, safe_offset, prog_filter)
+    cache_key = ("overview", lvl, capped_limit, safe_offset, prog_filter, sys_filter)
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -191,37 +193,41 @@ def get_overview_subgraph(
         rows = db.run_read(
             """
             MATCH (e:Enterprise)-[r:HAS_SYSTEM]->(s:System)
+            WHERE $sys IS NULL OR toUpper(s.name) = $sys
             RETURN e, r, s
             ORDER BY s.name
             SKIP $offset LIMIT $limit
             """,
-            {"offset": safe_offset, "limit": query_limit},
+            {"sys": sys_filter, "offset": safe_offset, "limit": query_limit},
         )
     elif lvl == "system":
         rows = db.run_read(
             """
             MATCH (s:System)-[r1:CONTAINS_PROGRAM|CONTAINS]->(p)
             WHERE any(lbl IN labels(p) WHERE lbl IN ['Program', 'Table', 'View', 'StoredProcedure'])
+              AND ($sys IS NULL OR toUpper(s.name) = $sys)
+              AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
             OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES|REFERENCES]->(target)
             WHERE any(lbl IN labels(target) WHERE lbl IN ['Program', 'File', 'Table', 'View', 'StoredProcedure'])
             RETURN s, r1, p, r2, target
             ORDER BY s.name, p.name
             SKIP $offset LIMIT $limit
             """,
-            {"offset": safe_offset, "limit": query_limit},
+            {"sys": sys_filter, "prog": prog_filter, "offset": safe_offset, "limit": query_limit},
         )
     elif lvl == "program":
         rows = db.run_read(
             """
             MATCH (p:Program)
-            WHERE $prog IS NULL OR p.programId = $prog OR p.name = $prog
+            WHERE ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
+              AND ($sys IS NULL OR toUpper(coalesce(p.systemName, p.system, '')) = $sys)
             OPTIONAL MATCH (p)-[r:CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|INCLUDES]->(t)
             WHERE any(lbl IN labels(t) WHERE lbl IN ['Program', 'DynamicCallTarget', 'File', 'Table', 'View', 'Copybook', 'BusinessRule', 'Rule'])
             RETURN p, r, t
             ORDER BY p.name
             SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "offset": safe_offset, "limit": query_limit},
+            {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
         )
     elif lvl == "section":
         rows = db.run_read(
@@ -229,13 +235,14 @@ def get_overview_subgraph(
             MATCH (p:Program)-[r1:DEFINES]->(sec)
             WHERE any(lbl IN labels(sec) WHERE lbl IN ['Section', 'Function'])
               AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
+              AND ($sys IS NULL OR toUpper(coalesce(p.systemName, p.system, '')) = $sys)
             OPTIONAL MATCH (sec)-[r2:DEFINES]->(para)
             WHERE 'Paragraph' IN labels(para)
             RETURN p, r1, sec, r2, para
             ORDER BY p.name, sec.name
             SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "offset": safe_offset, "limit": query_limit},
+            {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
         )
     elif lvl == "paragraph":
         rows = db.run_read(
@@ -243,25 +250,27 @@ def get_overview_subgraph(
             MATCH (p:Program)-[:DEFINES*1..2]->(para)
             WHERE any(lbl IN labels(para) WHERE lbl IN ['Paragraph', 'Function'])
               AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
+              AND ($sys IS NULL OR toUpper(coalesce(p.systemName, p.system, '')) = $sys)
             OPTIONAL MATCH (para)-[r:PERFORMS|CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES]->(t)
             RETURN para, r, t
             ORDER BY para.programId, para.name
             SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "offset": safe_offset, "limit": query_limit},
+            {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
         )
     else:  # variable
         rows = db.run_read(
             """
             MATCH (p:Program)-[:DEFINES]->(v:Variable)
-            WHERE $prog IS NULL OR p.programId = $prog OR p.name = $prog
+            WHERE ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
+              AND ($sys IS NULL OR toUpper(coalesce(p.systemName, p.system, '')) = $sys)
             OPTIONAL MATCH (para:Paragraph)-[ru:USES]->(v)
             OPTIONAL MATCH (v)-[rc:CHILD_OF]->(parent:Variable)
             RETURN p, v, ru, para, rc, parent
             ORDER BY v.programId, v.name
             SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "offset": safe_offset, "limit": query_limit},
+            {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
         )
 
     has_more = len(rows) > capped_limit
@@ -274,7 +283,160 @@ def get_overview_subgraph(
     graph["nextOffset"] = safe_offset + capped_limit if has_more else None
     graph["level"] = lvl
     graph["programFilter"] = prog_filter
+    graph["systemFilter"] = sys_filter
     return _cache_set(cache_key, graph)
+
+
+def get_group_clusters(
+    db: Neo4jManager,
+    settings: Settings,
+    group_by: str = "system",
+    limit: int = 80,
+    offset: int = 0,
+) -> Dict[str, Any]:
+    """Compute server-side cluster summaries & cross-cluster edges across all Neo4j pages."""
+    gb = group_by.strip().lower()
+    if gb not in ("system", "program"):
+        raise ValueError("group_by must be 'system' or 'program'.")
+
+    capped = max(5, min(limit, settings.graph_max_nodes))
+    safe_offset = max(0, offset)
+    cache_key = ("groups", gb, capped, safe_offset)
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    if gb == "system":
+        rows = db.run_read(
+            """
+            MATCH (n)
+            WITH coalesce(n.systemName, n.system, CASE WHEN n:System THEN n.name END) AS grpKey, n
+            WHERE grpKey IS NOT NULL AND NOT n:Enterprise
+            WITH toUpper(grpKey) AS grpKey,
+                 count(DISTINCT n) AS nodeCount,
+                 count(DISTINCT CASE WHEN n:Program THEN n.id END) AS programCount,
+                 collect(DISTINCT coalesce(n.nodeType, labels(n)[0]))[0..8] AS sampleTypes
+            ORDER BY nodeCount DESC, grpKey
+            SKIP $offset LIMIT $limit
+            RETURN grpKey, nodeCount, programCount, sampleTypes
+            """,
+            {"offset": safe_offset, "limit": capped + 1},
+        )
+    else:
+        rows = db.run_read(
+            """
+            MATCH (n)
+            WITH coalesce(n.programId, CASE WHEN n:Program THEN n.name END) AS grpKey, n
+            WHERE grpKey IS NOT NULL
+            WITH toUpper(grpKey) AS grpKey,
+                 max(coalesce(n.systemName, n.system)) AS systemName,
+                 count(DISTINCT n) AS nodeCount,
+                 count(DISTINCT CASE WHEN n:Paragraph OR n:Section THEN n.id END) AS unitCount,
+                 collect(DISTINCT coalesce(n.nodeType, labels(n)[0]))[0..8] AS sampleTypes
+            ORDER BY nodeCount DESC, grpKey
+            SKIP $offset LIMIT $limit
+            RETURN grpKey, systemName, nodeCount, unitCount, sampleTypes
+            """,
+            {"offset": safe_offset, "limit": capped + 1},
+        )
+
+    has_more = len(rows) > capped
+    page_rows = rows[:capped]
+    keys = [str(r["grpKey"]) for r in page_rows]
+
+    groups = []
+    cluster_nodes = []
+    for r in page_rows:
+        key = str(r["grpKey"])
+        gid = f"cluster:{gb}:{key}"
+        node_count = int(r.get("nodeCount") or 0)
+        prog_count = int(r.get("programCount") or 0) if gb == "system" else 1
+        unit_count = int(r.get("unitCount") or 0) if gb == "program" else prog_count
+        sys_name = key if gb == "system" else r.get("systemName")
+        groups.append(
+            {
+                "id": gid,
+                "key": key,
+                "label": f"{key} ({node_count})",
+                "groupBy": gb,
+                "nodeCount": node_count,
+                "programCount": prog_count,
+                "unitCount": unit_count,
+                "systemName": sys_name,
+                "sampleTypes": r.get("sampleTypes") or [],
+            }
+        )
+        cluster_nodes.append(
+            {
+                "id": gid,
+                "label": f"{key} ({node_count})",
+                "nodeType": "System" if gb == "system" else "Program",
+                "properties": {
+                    "clusterKey": key,
+                    "groupBy": gb,
+                    "nodeCount": node_count,
+                    "programCount": prog_count,
+                    "systemName": sys_name,
+                    **({"programId": key} if gb == "program" else {}),
+                },
+            }
+        )
+
+    cluster_edges = []
+    if keys:
+        if gb == "system":
+            edge_rows = db.run_read(
+                """
+                MATCH (a)-[r:CALLS|READS|WRITES|REFERENCES]->(b)
+                WITH toUpper(coalesce(a.systemName, a.system, '')) AS srcGrp,
+                     toUpper(coalesce(b.systemName, b.system, '')) AS dstGrp,
+                     type(r) AS relType,
+                     count(r) AS edgeCount
+                WHERE srcGrp <> '' AND dstGrp <> '' AND srcGrp <> dstGrp
+                  AND srcGrp IN $keys AND dstGrp IN $keys
+                RETURN srcGrp, dstGrp, relType, edgeCount
+                LIMIT 200
+                """,
+                {"keys": keys},
+            )
+        else:
+            edge_rows = db.run_read(
+                """
+                MATCH (a:Program)-[r:CALLS]->(b:Program)
+                WHERE toUpper(a.name) IN $keys AND toUpper(b.name) IN $keys AND toUpper(a.name) <> toUpper(b.name)
+                RETURN toUpper(a.name) AS srcGrp, toUpper(b.name) AS dstGrp, 'CALLS' AS relType, count(r) AS edgeCount
+                LIMIT 200
+                """,
+                {"keys": keys},
+            )
+        for er in edge_rows:
+            src_id = f"cluster:{gb}:{er['srcGrp']}"
+            dst_id = f"cluster:{gb}:{er['dstGrp']}"
+            rtype = str(er["relType"])
+            cluster_edges.append(
+                {
+                    "id": f"{src_id}->{rtype}->{dst_id}",
+                    "source": src_id,
+                    "target": dst_id,
+                    "type": rtype,
+                    "properties": {"aggregatedCount": int(er["edgeCount"]), "aggregated": True},
+                }
+            )
+
+    payload = {
+        "groupBy": gb,
+        "offset": safe_offset,
+        "limit": capped,
+        "hasMore": has_more,
+        "nextOffset": safe_offset + capped if has_more else None,
+        "groups": groups,
+        "clusterSubgraph": {
+            "nodes": cluster_nodes,
+            "edges": cluster_edges,
+            "truncated": has_more,
+        },
+    }
+    return _cache_set(cache_key, payload)
 
 
 def search_entities(
@@ -336,6 +498,7 @@ def expand_node_neighborhood(
     graph = _collect_subgraph(rows[:capped], max_nodes=capped)
     graph["hasMore"] = has_more
     graph["offset"] = safe_offset
+    graph["nextOffset"] = safe_offset + capped if has_more else None
     graph["truncated"] = bool(graph["truncated"] or has_more)
     return graph
 

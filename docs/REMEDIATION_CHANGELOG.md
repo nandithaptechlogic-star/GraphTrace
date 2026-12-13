@@ -76,3 +76,22 @@ Pre-remediation Git baseline commit: `7732401` (`chore: pre-remediation checkpoi
      - `python -m pytest tests -v`: **28/28 passed** (`392.35s`).
      - Scale benchmarks (501–10,000 nodes): **PASS** (10k Cold `67.6ms`, Warm `10.6ms`, clean `217`-node/`452`-edge banking baseline restored).
      - Live Browser E2E (Desktop `1440x900`, Tablet `1024x768`, Mobile `390x844`): **PASS** (`0` console/page errors, `0` horizontal overflow).
+
+---
+
+## Release Hardening Follow-Up (Post-`1a857a0`)
+
+1. **Multi-Page Server-Side Compound Grouping & System Scoping**
+   - **Files Modified:** `backend/app/graph/queries.py`, `backend/app/api/graph.py`, `backend/app/ingestion/graph_ingestor.py`, `backend/app/ingestion/sql_ingestor.py`, `frontend/src/types/graph.ts`, `frontend/src/api/client.ts`, `frontend/src/components/SidebarControls.tsx`, `frontend/src/components/GraphCanvas.tsx`, `frontend/src/App.tsx`, `frontend/src/index.css`
+   - **Fix:** Propagated `systemName` across `Section`, `Paragraph`, `Variable`, `BusinessRule`, `DynamicCallTarget`, `View`, and `StoredProcedure`; added `GET /api/graph/groups` (`get_group_clusters`) returning cross-page Neo4j cluster totals + aggregated inter-cluster edges (`clusterSubgraph`); added `system_id` filtering to `/api/graph/overview`, `Focus System` selector, `[data-testid="server-clusters-bar"]` with `"Cluster Map"` toggle, compound container total labels, and paginated `Expand More (+50)` (`nextOffset`).
+   - **Tests Added:** `test_stage3_server_clusters_and_system_filter` (`backend/tests/test_day3_graph_api.py`), cross-page clustering & `Expand More` test (`frontend/src/__tests__/App.test.tsx`).
+
+2. **Persistent Source Snippets for Custom Uploads, Local Copybook Priority & GitHub Config**
+   - **Files Modified:** `backend/app/config.py`, `backend/app/ingestion/parser_service.py`, `backend/app/ingestion/project_ingestor.py`, `backend/app/ingestion/sql_parser.py`, `backend/app/ingestion/sql_ingestor.py`, `backend/app/ingestion/graph_ingestor.py`
+   - **Fix:** Persisted bounded source excerpts on ingested `Program`, `Variable`, `BusinessRule`, `Copybook`, `Table`, `View`, and `StoredProcedure` nodes (stripped from list payloads, loaded in `get_node_details` after temp folder cleanup); prioritized `fpath.parent` before sibling copybook directories for duplicate-basename `.cpy` resolution; supported quoted `COPY` statements; added optional `GITHUB_TOKEN` env fallback in `Settings`; stripped local temp path prefix from `git clone` stderr messages.
+   - **Live Verified:** Custom multi-folder ZIP (`CUSTMAIN.cbl`, `pkg_a/UTIL.cbl` + `REC.cpy`, `pkg_b/UTIL.cbl` + `REC.cpy`, `sql/ledger.sql`, `BROKEN.cbl`) + live HTTPS public GitHub clones (`https://github.com/jiuweigui/cobol`, `https://github.com/octocat/Hello-World`).
+
+3. **AI Intent Word-Boundary Hardening & Client Timeout Alignment**
+   - **Files Modified:** `backend/app/ai/pipeline.py`, `frontend/src/api/client.ts`, `backend/tests/test_day4_ai_pipeline.py`
+   - **Fix:** Added `"enterprise"`/`"module"` to candidate stop-words and converted intent detection checks to word-boundary regexes so `"overview"` no longer matches SQL `"view"`; matched `include`/`includes` for copybooks and refined fallback entity routing by resolved Neo4j `nodeType`; aligned `api.askAI` client timeout (`75000ms`) cleanly above backend `ai_timeout_sec` (`45.0s`) + deterministic fallback margin.
+   - **Final Suite Totals:** Backend `pytest tests -v`: **29/29 passed** (`420.21s`); Frontend `npm.cmd test`: **9/9 passed**; Frontend `npm.cmd run build`: clean; Live browser verification: **0 console errors** across Desktop & Mobile (`390x844`).

@@ -3,6 +3,7 @@ import type {
   AbstractionLevel,
   GraphNode,
   GraphStats,
+  GroupClustersResponse,
   HealthResponse,
   ImpactResponse,
   IngestResponse,
@@ -67,18 +68,29 @@ export const api = {
   health: () => requestJson<HealthResponse>('/api/health', undefined, 8000),
   connection: () => requestJson<Neo4jConnectionInfo>('/api/graph/connection', undefined, 8000),
   stats: () => requestJson<GraphStats>('/api/graph/stats'),
-  overview: (level: AbstractionLevel, limit = 140, programId?: string | null, offset = 0) => {
+  overview: (
+    level: AbstractionLevel,
+    limit = 140,
+    programId?: string | null,
+    offset = 0,
+    systemId?: string | null,
+  ) => {
     const params = new URLSearchParams({ level, limit: String(limit), offset: String(offset) });
     if (programId) params.set('program_id', programId);
+    if (systemId) params.set('system_id', systemId);
     return requestJson<SubgraphResponse>(`/api/graph/overview?${params.toString()}`);
+  },
+  groups: (groupBy: 'system' | 'program', limit = 80, offset = 0) => {
+    const params = new URLSearchParams({ group_by: groupBy, limit: String(limit), offset: String(offset) });
+    return requestJson<GroupClustersResponse>(`/api/graph/groups?${params.toString()}`);
   },
   search: (q: string, nodeTypes?: string[], limit = 30) => {
     const params = new URLSearchParams({ q, limit: String(limit) });
     nodeTypes?.forEach((t) => params.append('node_types', t));
     return requestJson<{ query: string; results: GraphNode[] }>(`/api/graph/search?${params.toString()}`);
   },
-  expand: (nodeId: string, limit = 50) =>
-    requestJson<SubgraphResponse>(`/api/graph/expand/${encodeURIComponent(nodeId)}?limit=${limit}`),
+  expand: (nodeId: string, limit = 50, offset = 0) =>
+    requestJson<SubgraphResponse>(`/api/graph/expand/${encodeURIComponent(nodeId)}?limit=${limit}&offset=${offset}`),
   nodeDetails: (nodeId: string) =>
     requestJson<NodeDetails>(`/api/graph/node/${encodeURIComponent(nodeId)}`),
   ingestSamples: (ingestKey?: string, includeSchemas = true) => {
@@ -167,6 +179,6 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question }),
       },
-      60000,
+      75000,
     ),
 };

@@ -63,12 +63,13 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
         "explain", "summarize", "summary", "tell", "show", "give", "find", "list",
         "describe", "about", "from", "into", "with", "relate", "related", "apply",
         "applied", "applies", "happens", "happen", "and", "or", "not", "in", "on",
-        "to", "of", "for", "if", "all", "system", "systems", "graph", "please",
+        "to", "of", "for", "if", "all", "system", "systems", "enterprise", "graph", "please",
         "main", "repository", "repo", "codebase", "project", "application",
         "applications", "structure", "architecture", "component", "components",
         "indirect", "indirectly", "direct", "directly", "relationship",
         "relationships", "responsibility", "responsibilities", "purpose",
         "overview", "landscape", "copybook", "copybooks", "break", "breaks",
+        "module", "modules",
     }
     candidates: List[str] = []
     for raw in raw_tokens:
@@ -80,31 +81,31 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
             continue
         candidates.append(cleaned_tok.upper())
 
-    if not candidates and any(
-        w in ql
-        for w in (
-            "application", "applications", "system", "systems", "enterprise",
-            "landscape", "repository", "repo", "codebase", "structure",
-            "architecture", "overview", "main",
-        )
+    if not candidates and re.search(
+        r"\b(application|applications|system|systems|enterprise|landscape|repository|repo|codebase|structure|architecture|overview|main)\b",
+        ql,
     ):
         return "landscape_overview", []
 
-    has_copybook = any(w in ql for w in ("copybook", "copybooks", ".cpy"))
-    has_schema = any(
-        w in ql
-        for w in (
-            "foreign key", "primary key", "column", "columns", "stored procedure",
-            "stored procedures", "procedure", "procedures", "view", "views",
-            "schema", "schemas", "ddl", "reference", "references",
+    has_copybook = bool(re.search(r"\b(copybook|copybooks|include|includes)\b", ql)) or ".cpy" in ql
+    has_schema = bool(
+        re.search(
+            r"\b(foreign key|primary key|column|columns|stored procedure|stored procedures|procedure|procedures|view|views|schema|schemas|ddl|reference|references)\b",
+            ql,
         )
     )
-    has_rules = any(w in ql for w in ("rule", "rules", "eligibility", "interest", "discount", "overdraft", "condition"))
+    has_rules = bool(
+        re.search(r"\b(rule|rules|eligibility|interest|discount|overdraft|condition)\b", ql)
+    )
     has_file_io_verb = bool(re.search(r"\b(file|files|dataset|read|reads|write|writes)\b", ql)) or ".dat" in ql or ".rpt" in ql
     has_table_mention = bool(re.search(r"\b(table|tables|database)\b", ql))
     has_calls = bool(re.search(r"\b(depend|depends|dependent|dependencies|call|calls|caller|callers|upstream|downstream|callee)\b", ql))
-    has_impact = any(w in ql for w in ("indirect", "indirectly", "impact", "affect", "affected", "what happens", "change", "changes", "modified", "break"))
-    has_vars = any(w in ql for w in ("variable", "variables", "field", "fields", "pic ", "data item", "used", "relationship", "relationships")) or any("-" in c for c in candidates)
+    has_impact = bool(
+        re.search(r"\b(indirect|indirectly|impact|impacted|affect|affected|what happens|change|changes|modified|break)\b", ql)
+    )
+    has_vars = bool(
+        re.search(r"\b(variable|variables|field|fields|data item|used|relationship|relationships)\b", ql)
+    ) or "pic " in ql or any("-" in c for c in candidates)
 
     if has_impact:
         return "multi_hop_impact", candidates
@@ -911,6 +912,19 @@ async def run_nl_query(
         or (e["nodeType"] == "Program" and str(e["properties"].get("programId", "")).upper() in tokens)
     ]
     selected_entities = exact_hits if exact_hits else resolved
+
+    if intent == "program_summary" and selected_entities and not any(e["nodeType"] == "Program" for e in selected_entities):
+        top_type = selected_entities[0]["nodeType"]
+        if top_type == "Copybook":
+            intent = "copybook_usage"
+        elif top_type in ("Table", "View", "StoredProcedure"):
+            intent = "database_schema"
+        elif top_type == "File":
+            intent = "file_dependencies"
+        elif top_type == "Variable":
+            intent = "variable_usage"
+        elif top_type in ("BusinessRule", "Rule"):
+            intent = "business_rules"
 
     # Surface genuine ambiguity when a partial/prefix query (e.g., "0100") matches multiple distinct entities without an exact match
     if not exact_hits and len(selected_entities) > 3 and intent in ("variable_usage", "program_summary") and not any(e["nodeType"] == "Program" for e in selected_entities):

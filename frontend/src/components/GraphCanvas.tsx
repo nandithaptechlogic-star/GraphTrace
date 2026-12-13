@@ -3,7 +3,7 @@ import cytoscape, { type Core, type ElementDefinition } from 'cytoscape';
 // @ts-expect-error cytoscape-dagre has no bundled TS declarations
 import dagre from 'cytoscape-dagre';
 import { Download, Expand, Maximize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
-import type { GraphEdge, GraphNode } from '../types/graph';
+import type { GraphEdge, GraphNode, GroupClusterItem } from '../types/graph';
 import {
   buildGraphSvgString,
   DARK_PALETTE,
@@ -31,12 +31,19 @@ interface GraphCanvasProps {
   levelLabel?: string;
   offset?: number;
   hasMore?: boolean;
+  serverGroups?: GroupClusterItem[];
+  activeClusterKey?: string;
+  clusterMapActive?: boolean;
+  expandHasMore?: boolean;
   onPrevPage?: () => void;
   onNextPage?: () => void;
   onLayoutChange: (mode: LayoutMode) => void;
   onGroupChange: (mode: GroupMode) => void;
+  onSelectCluster?: (key: string) => void;
+  onToggleClusterMap?: () => void;
   onSelectNode: (nodeId: string) => void;
   onExpandNode: (nodeId: string) => void;
+  onExpandMore?: () => void;
   onResetView: () => void;
   truncated?: boolean;
 }
@@ -199,12 +206,19 @@ export function GraphCanvas({
   levelLabel,
   offset = 0,
   hasMore = false,
+  serverGroups = [],
+  activeClusterKey = '',
+  clusterMapActive = false,
+  expandHasMore = false,
   onPrevPage,
   onNextPage,
   onLayoutChange,
   onGroupChange,
+  onSelectCluster,
+  onToggleClusterMap,
   onSelectNode,
   onExpandNode,
+  onExpandMore,
   onResetView,
   truncated,
 }: GraphCanvasProps) {
@@ -270,21 +284,39 @@ export function GraphCanvas({
     const hasImpact = upstreamIds.size > 0 || downstreamIds.size > 0;
 
     const groupContainers = new Map<string, ElementDefinition>();
+    const groupLoadedCounts = new Map<string, number>();
+    const groupTotals = new Map<string, number>();
+    for (const g of serverGroups) {
+      groupTotals.set(g.key.toUpperCase(), g.nodeCount);
+    }
     const nodeParents = new Map<string, string>();
-    if (groupMode !== 'none') {
+    if (groupMode !== 'none' && !clusterMapActive) {
       for (const n of nodes) {
-        if (groupMode === 'system' && typeof n.properties.systemName === 'string' && n.nodeType !== 'System') {
-          const gid = `group:sys:${n.properties.systemName}`;
+        if (n.id.startsWith('cluster:')) continue;
+        const sysProp =
+          typeof n.properties.systemName === 'string'
+            ? n.properties.systemName
+            : typeof n.properties.system === 'string'
+              ? n.properties.system
+              : '';
+        if (groupMode === 'system' && sysProp && n.nodeType !== 'System') {
+          const sysKey = sysProp.toUpperCase();
+          const gid = `group:sys:${sysKey}`;
           nodeParents.set(n.id, gid);
-          if (!groupContainers.has(gid)) {
-            groupContainers.set(gid, { data: { id: gid, label: `System: ${n.properties.systemName}` } });
-          }
+          const cnt = (groupLoadedCounts.get(gid) ?? 0) + 1;
+          groupLoadedCounts.set(gid, cnt);
+          const dbTotal = groupTotals.get(sysKey);
+          const suffix = dbTotal && dbTotal > cnt ? ` (${cnt}/${dbTotal} total)` : ` (${cnt})`;
+          groupContainers.set(gid, { data: { id: gid, label: `System: ${sysKey}${suffix}` } });
         } else if (groupMode === 'program' && typeof n.properties.programId === 'string' && n.nodeType !== 'Program') {
-          const gid = `group:prog:${n.properties.programId}`;
+          const progKey = n.properties.programId.toUpperCase();
+          const gid = `group:prog:${progKey}`;
           nodeParents.set(n.id, gid);
-          if (!groupContainers.has(gid)) {
-            groupContainers.set(gid, { data: { id: gid, label: `Program: ${n.properties.programId}` } });
-          }
+          const cnt = (groupLoadedCounts.get(gid) ?? 0) + 1;
+          groupLoadedCounts.set(gid, cnt);
+          const dbTotal = groupTotals.get(progKey);
+          const suffix = dbTotal && dbTotal > cnt ? ` (${cnt}/${dbTotal} total)` : ` (${cnt})`;
+          groupContainers.set(gid, { data: { id: gid, label: `Program: ${progKey}${suffix}` } });
         }
       }
     }
@@ -369,7 +401,7 @@ export function GraphCanvas({
       cy.layout(layoutOptions as cytoscape.LayoutOptions).run();
       cy.fit(undefined, 36);
     }
-  }, [nodes, edges, selectedId, upstreamIds, downstreamIds, highlightedIds, layoutMode, groupMode, theme]);
+  }, [nodes, edges, selectedId, upstreamIds, downstreamIds, highlightedIds, layoutMode, groupMode, theme, serverGroups, clusterMapActive]);
 
   const handleZoom = (factor: number) => {
     const cy = cyRef.current;
@@ -574,6 +606,16 @@ export function GraphCanvas({
               <Expand size={14} /> Expand Selected
             </button>
           )}
+          {selectedId && expandHasMore && onExpandMore && (
+            <button
+              type="button"
+              className="btn-secondary-sm"
+              onClick={onExpandMore}
+              title="Load next 50 connected neighbors from Neo4j"
+            >
+              Expand More (+50)
+            </button>
+          )}
           <button type="button" className="btn-secondary-sm" onClick={onResetView}>
             <RotateCcw size={14} /> Reset
           </button>
@@ -620,6 +662,35 @@ export function GraphCanvas({
       {truncated && (
         <div className="canvas-banner">
           Showing bounded subgraph to keep rendering fast. Use filters, search, or double-click a node to expand.
+        </div>
+      )}
+
+      {groupMode !== 'none' && serverGroups.length > 0 && (
+        <div className="cluster-strip" data-testid="server-clusters-bar">
+          <span className="muted-text" style={{ whiteSpace: 'nowrap' }}>
+            All Neo4j {groupMode === 'system' ? 'Systems' : 'Programs'} ({serverGroups.length}):
+          </span>
+          {onToggleClusterMap && (
+            <button
+              type="button"
+              className={`filter-chip ${clusterMapActive ? 'on' : ''}`}
+              onClick={onToggleClusterMap}
+              title="Visualize cross-page server-side clusters and aggregated edges"
+            >
+              Cluster Map
+            </button>
+          )}
+          {serverGroups.slice(0, 18).map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              className={`filter-chip ${activeClusterKey === g.key ? 'on' : ''}`}
+              onClick={() => onSelectCluster?.(activeClusterKey === g.key ? '' : g.key)}
+              title={`Filter across all pages by ${g.key} (${g.nodeCount} nodes)`}
+            >
+              {g.key} ({g.nodeCount})
+            </button>
+          ))}
         </div>
       )}
 

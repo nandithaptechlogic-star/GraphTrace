@@ -4,6 +4,9 @@ import type { AbstractionLevel, GraphNode, GraphStats } from '../types/graph';
 interface SidebarControlsProps {
   level: AbstractionLevel;
   onLevelChange: (level: AbstractionLevel) => void;
+  systemFilter?: string;
+  onSystemFilterChange?: (sys: string) => void;
+  availableSystems?: string[];
   programFilter: string;
   onProgramFilterChange: (prog: string) => void;
   availablePrograms: string[];
@@ -35,6 +38,9 @@ const BASE_REL_TYPES = ['CALLS', 'PERFORMS', 'READS', 'WRITES', 'APPLIES', 'USES
 export function SidebarControls({
   level,
   onLevelChange,
+  systemFilter = '',
+  onSystemFilterChange,
+  availableSystems = [],
   programFilter,
   onProgramFilterChange,
   availablePrograms,
@@ -70,10 +76,32 @@ export function SidebarControls({
           ))}
         </div>
 
+        {onSystemFilterChange && (
+          <>
+            <label className="field-label" style={{ marginTop: 10 }}>
+              Focus System
+            </label>
+            <select
+              aria-label="Focus System"
+              className="select-full"
+              value={systemFilter}
+              onChange={(e) => onSystemFilterChange(e.target.value)}
+            >
+              <option value="">All Systems</option>
+              {availableSystems.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+
         <label className="field-label" style={{ marginTop: 10 }}>
           Focus Program
         </label>
         <select
+          aria-label="Focus Program"
           className="select-full"
           value={programFilter}
           onChange={(e) => onProgramFilterChange(e.target.value)}

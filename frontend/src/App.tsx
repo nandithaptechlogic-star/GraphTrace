@@ -12,6 +12,7 @@ import type {
   GraphEdge,
   GraphNode,
   GraphStats,
+  GroupClusterItem,
   HealthResponse,
   ImpactResponse,
   Neo4jConnectionInfo,
@@ -63,10 +64,15 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [stats, setStats] = useState<GraphStats | null>(null);
   const [level, setLevel] = useState<AbstractionLevel>('system');
+  const [systemFilter, setSystemFilter] = useState('');
+  const [availableSystems, setAvailableSystems] = useState<string[]>([]);
   const [programFilter, setProgramFilter] = useState('');
   const [availablePrograms, setAvailablePrograms] = useState<string[]>([]);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('dagre');
   const [groupMode, setGroupMode] = useState<GroupMode>('none');
+  const [serverGroups, setServerGroups] = useState<GroupClusterItem[]>([]);
+  const [clusterMapActive, setClusterMapActive] = useState(false);
+  const [expandState, setExpandState] = useState<{ nodeId: string; hasMore: boolean; nextOffset: number } | null>(null);
   const [neo4jModalOpen, setNeo4jModalOpen] = useState(false);
   const [neo4jInfo, setNeo4jInfo] = useState<Neo4jConnectionInfo | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -122,35 +128,45 @@ export default function App() {
 
   const refreshMetadata = useCallback(async () => {
     try {
-      const [h, s, progs] = await Promise.all([
+      const [h, s, progs, progGroupsRes, sysGroupsRes] = await Promise.all([
         api.health(),
         api.stats(),
         api.overview('program', 100),
+        typeof api.groups === 'function' ? api.groups('program', 200).catch(() => null) : Promise.resolve(null),
+        typeof api.groups === 'function' ? api.groups('system', 100).catch(() => null) : Promise.resolve(null),
       ]);
       setHealth(h);
       setStats(s);
-      const progNames = Array.from(
-        new Set(
-          progs.nodes
-            .filter((n) => n.nodeType === 'Program')
-            .map((n) => String(n.properties.programId || n.label)),
-        ),
-      ).sort();
+      const progNames =
+        progGroupsRes && progGroupsRes.groups.length > 0
+          ? progGroupsRes.groups.map((g) => g.key).sort()
+          : Array.from(
+              new Set(
+                progs.nodes
+                  .filter((n) => n.nodeType === 'Program')
+                  .map((n) => String(n.properties.programId || n.label)),
+              ),
+            ).sort();
       setAvailablePrograms(progNames);
+      if (sysGroupsRes && sysGroupsRes.groups.length > 0) {
+        setAvailableSystems(sysGroupsRes.groups.map((g) => g.key).sort());
+      }
     } catch (err) {
       setGraphError(err instanceof Error ? err.message : 'Unable to reach CogniVex backend');
     }
   }, []);
 
   const loadOverview = useCallback(
-    async (targetLevel: AbstractionLevel, prog: string, offset = 0) => {
+    async (targetLevel: AbstractionLevel, prog: string, offset = 0, sys = '') => {
       const reqId = ++overviewReqRef.current;
       setGraphLoading(true);
       setGraphError(null);
       setImpactData(null);
+      setClusterMapActive(false);
+      setExpandState(null);
       try {
         const limit = targetLevel === 'variable' ? 80 : 140;
-        const res = await api.overview(targetLevel, limit, prog || undefined, offset);
+        const res = await api.overview(targetLevel, limit, prog || undefined, offset, sys || undefined);
         if (reqId !== overviewReqRef.current) return;
         setRawNodes(res.nodes);
         setRawEdges(res.edges);
@@ -174,10 +190,68 @@ export default function App() {
   }, [refreshMetadata]);
 
   useEffect(() => {
-    void loadOverview(level, programFilter);
-  }, [level, programFilter, loadOverview]);
+    void loadOverview(level, programFilter, 0, systemFilter);
+  }, [level, programFilter, systemFilter, loadOverview]);
+
+  useEffect(() => {
+    if (groupMode === 'none' || typeof api.groups !== 'function') {
+      setServerGroups([]);
+      setClusterMapActive(false);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .groups(groupMode, 80)
+      .then((res) => {
+        if (!cancelled) {
+          setServerGroups(res.groups);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setServerGroups([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [groupMode, stats?.totalNodes]);
+
+  const handleToggleClusterMap = useCallback(async () => {
+    if (groupMode === 'none' || typeof api.groups !== 'function') return;
+    if (clusterMapActive) {
+      setClusterMapActive(false);
+      await loadOverview(level, programFilter, 0, systemFilter);
+      return;
+    }
+    setGraphLoading(true);
+    setGraphError(null);
+    try {
+      const res = await api.groups(groupMode, 80);
+      setServerGroups(res.groups);
+      setRawNodes(res.clusterSubgraph.nodes);
+      setRawEdges(res.clusterSubgraph.edges);
+      setTruncated(Boolean(res.clusterSubgraph.truncated));
+      setHasMore(false);
+      setClusterMapActive(true);
+    } catch (err) {
+      setGraphError(err instanceof Error ? err.message : 'Failed to load cluster overview');
+    } finally {
+      setGraphLoading(false);
+    }
+  }, [clusterMapActive, groupMode, level, loadOverview, programFilter, systemFilter]);
 
   const handleSelectNode = useCallback(async (nodeId: string) => {
+    if (nodeId.startsWith('cluster:system:')) {
+      const sysKey = nodeId.slice('cluster:system:'.length);
+      setClusterMapActive(false);
+      setSystemFilter(sysKey);
+      return;
+    }
+    if (nodeId.startsWith('cluster:program:')) {
+      const progKey = nodeId.slice('cluster:program:'.length);
+      setClusterMapActive(false);
+      setProgramFilter(progKey);
+      return;
+    }
     const reqId = ++detailsReqRef.current;
     setSelectedId(nodeId);
     setDetailsLoading(true);
@@ -209,12 +283,20 @@ export default function App() {
   }, []);
 
   const handleExpandNode = useCallback(
-    async (nodeId: string) => {
+    async (nodeId: string, offset = 0) => {
       setGraphError(null);
+      setClusterMapActive(false);
       try {
-        const sub = await api.expand(nodeId, 50);
+        const sub = await api.expand(nodeId, 50, offset);
         mergeSubgraph(sub.nodes, sub.edges);
-        await handleSelectNode(nodeId);
+        setExpandState(
+          sub.hasMore
+            ? { nodeId, hasMore: true, nextOffset: sub.nextOffset ?? offset + 50 }
+            : { nodeId, hasMore: false, nextOffset: 0 },
+        );
+        if (offset === 0) {
+          await handleSelectNode(nodeId);
+        }
       } catch (err) {
         setGraphError(err instanceof Error ? err.message : 'Failed to expand node');
       }
@@ -439,8 +521,17 @@ export default function App() {
             setAiResponse(null);
             setLevel(lvl);
           }}
+          systemFilter={systemFilter}
+          onSystemFilterChange={(sys) => {
+            setClusterMapActive(false);
+            setSystemFilter(sys);
+          }}
+          availableSystems={availableSystems}
           programFilter={programFilter}
-          onProgramFilterChange={setProgramFilter}
+          onProgramFilterChange={(prog) => {
+            setClusterMapActive(false);
+            setProgramFilter(prog);
+          }}
           availablePrograms={availablePrograms}
           searchQuery={searchQuery}
           onSearchQueryChange={(q) => {
@@ -473,21 +564,42 @@ export default function App() {
             levelLabel={level}
             offset={pageOffset}
             hasMore={hasMore}
+            serverGroups={serverGroups}
+            activeClusterKey={groupMode === 'system' ? systemFilter : groupMode === 'program' ? programFilter : ''}
+            clusterMapActive={clusterMapActive}
+            expandHasMore={Boolean(selectedId && expandState?.nodeId === selectedId && expandState.hasMore)}
             onPrevPage={() => {
               const step = level === 'variable' ? 80 : 140;
-              void loadOverview(level, programFilter, Math.max(0, pageOffset - step));
+              void loadOverview(level, programFilter, Math.max(0, pageOffset - step), systemFilter);
             }}
             onNextPage={() => {
               const step = level === 'variable' ? 80 : 140;
-              void loadOverview(level, programFilter, pageOffset + step);
+              void loadOverview(level, programFilter, pageOffset + step, systemFilter);
             }}
             onLayoutChange={setLayoutMode}
-            onGroupChange={setGroupMode}
+            onGroupChange={(mode) => {
+              setClusterMapActive(false);
+              setGroupMode(mode);
+            }}
+            onSelectCluster={(key) => {
+              setClusterMapActive(false);
+              if (groupMode === 'system') {
+                setSystemFilter(key);
+              } else if (groupMode === 'program') {
+                setProgramFilter(key);
+              }
+            }}
+            onToggleClusterMap={() => void handleToggleClusterMap()}
             onSelectNode={(id) => {
               setInspectorTab('inspect');
               void handleSelectNode(id);
             }}
-            onExpandNode={(id) => void handleExpandNode(id)}
+            onExpandNode={(id) => void handleExpandNode(id, 0)}
+            onExpandMore={() => {
+              if (selectedId && expandState?.nodeId === selectedId && expandState.hasMore) {
+                void handleExpandNode(selectedId, expandState.nextOffset);
+              }
+            }}
             onResetView={() => {
               detailsReqRef.current += 1;
               impactReqRef.current += 1;
@@ -502,13 +614,17 @@ export default function App() {
               setSearchQuery('');
               setSearchResults([]);
               setSearchStatus('idle');
+              setSystemFilter('');
               setProgramFilter('');
               setGroupMode('none');
+              setServerGroups([]);
+              setClusterMapActive(false);
+              setExpandState(null);
               setLayoutMode('dagre');
               setActiveNodeTypes(new Set(DEFAULT_NODE_TYPES));
               setActiveRelTypes(new Set(DEFAULT_REL_TYPES));
               setLevel('system');
-              void loadOverview('system', '');
+              void loadOverview('system', '', 0, '');
             }}
             truncated={truncated}
           />

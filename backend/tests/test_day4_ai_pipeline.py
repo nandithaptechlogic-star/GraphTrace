@@ -194,3 +194,28 @@ def test_priority4_combined_call_and_read_and_landscape_citations():
     assert r_land["approvedTemplate"] == "LANDSCAPE_OVERVIEW"
     assert len(r_land["citations"]) >= 1
     assert any(c.get("sourceFile") for c in r_land["citations"])
+
+    # Enterprise overview wording ("overview" must never collide with SQL "view", "enterprise" is stopword)
+    r_ent = asyncio.run(
+        run_nl_query(
+            "Give me an overview of the enterprise application.",
+            db=db_manager,
+            settings=settings,
+            provider=DisabledAIProvider(),
+        )
+    )
+    assert r_ent["status"] == "ok"
+    assert r_ent["approvedTemplate"] == "LANDSCAPE_OVERVIEW"
+
+    # Copybook phrasing via "include" verb
+    r_inc = asyncio.run(
+        run_nl_query(
+            "Which programs include LOANCOPY?",
+            db=db_manager,
+            settings=settings,
+            provider=DisabledAIProvider(),
+        )
+    )
+    assert r_inc["status"] == "ok"
+    assert r_inc["approvedTemplate"] == "COPYBOOK_USAGE"
+    assert "ACCTMGR" in r_inc["answer"].upper()

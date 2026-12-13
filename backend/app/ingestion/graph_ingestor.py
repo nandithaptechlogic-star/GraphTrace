@@ -142,6 +142,7 @@ def ingest_parsed_program(
                 "expandedStartLine": var.get("expandedStartLine"),
                 "expandedEndLine": var.get("expandedEndLine"),
                 "provenanceStatus": var.get("provenanceStatus") or ("exact" if var.get("startLine") else "unavailable"),
+                "snippet": var.get("snippet"),
             }
         )
 
@@ -413,6 +414,7 @@ def ingest_parsed_program(
                     p.author = $author,
                     p.lineCount = $line_count,
                     p.expandedLineCount = $expanded_line_count,
+                    p.snippet = $program_snippet,
                     p.provenanceStatus = 'exact',
                     p.sha256 = $sha256,
                     p.extractionMethod = $extraction_method,
@@ -435,6 +437,7 @@ def ingest_parsed_program(
                 author=parsed.get("author"),
                 line_count=parsed.get("lineCount"),
                 expanded_line_count=parsed.get("expandedLineCount"),
+                program_snippet=parsed.get("programSnippet"),
                 sha256=parsed.get("sha256"),
                 extraction_method=EXTRACTION_METHOD,
                 validation_status=validation_status,
@@ -453,6 +456,7 @@ def ingest_parsed_program(
                     MERGE (sec:Section {id: row.id})
                     SET sec.name = row.name,
                         sec.programId = $program_id,
+                        sec.systemName = $sys_name,
                         sec.sourceFile = row.sourceFile,
                         sec.startLine = row.startLine,
                         sec.endLine = row.endLine,
@@ -471,6 +475,7 @@ def ingest_parsed_program(
                     """,
                     prog_id=prog_node_id,
                     program_id=program_id,
+                    sys_name=system_name,
                     method=EXTRACTION_METHOD,
                     rows=sec_rows,
                 )
@@ -482,6 +487,7 @@ def ingest_parsed_program(
                     MERGE (para:Paragraph {id: row.id})
                     SET para.name = row.name,
                         para.programId = $program_id,
+                        para.systemName = $sys_name,
                         para.sectionName = row.sectionName,
                         para.sourceFile = row.sourceFile,
                         para.startLine = row.startLine,
@@ -495,6 +501,7 @@ def ingest_parsed_program(
                         para.nodeType = 'Paragraph'
                     """,
                     program_id=program_id,
+                    sys_name=system_name,
                     method=EXTRACTION_METHOD,
                     rows=para_rows,
                 )
@@ -538,6 +545,7 @@ def ingest_parsed_program(
                     MERGE (v:Variable {id: row.id})
                     SET v.name = row.name,
                         v.programId = $program_id,
+                        v.systemName = $sys_name,
                         v.level = row.level,
                         v.storageSection = row.storage,
                         v.picture = row.picture,
@@ -549,6 +557,7 @@ def ingest_parsed_program(
                         v.expandedStartLine = row.expandedStartLine,
                         v.expandedEndLine = row.expandedEndLine,
                         v.provenanceStatus = row.provenanceStatus,
+                        v.snippet = row.snippet,
                         v.extractionMethod = $method,
                         v.nodeType = 'Variable'
                     MERGE (p)-[r:DEFINES]->(v)
@@ -558,6 +567,7 @@ def ingest_parsed_program(
                     """,
                     prog_id=prog_node_id,
                     program_id=program_id,
+                    sys_name=system_name,
                     method=EXTRACTION_METHOD,
                     rows=var_rows,
                 )
@@ -700,6 +710,7 @@ def ingest_parsed_program(
                     SET d.name = row.targetExpr,
                         d.targetExpression = row.targetExpr,
                         d.programId = $program_id,
+                        d.systemName = $sys_name,
                         d.sourceFile = row.sourceFile,
                         d.startLine = row.startLine,
                         d.endLine = row.endLine,
@@ -716,6 +727,7 @@ def ingest_parsed_program(
                     """,
                     prog_id=prog_node_id,
                     program_id=program_id,
+                    sys_name=system_name,
                     method=EXTRACTION_METHOD,
                     rows=dynamic_call_rows,
                 )
@@ -759,6 +771,7 @@ def ingest_parsed_program(
                         br.kind = row.kind,
                         br.condition = row.condition,
                         br.programId = $program_id,
+                        br.systemName = $sys_name,
                         br.paragraphName = row.paraName,
                         br.sectionName = row.secName,
                         br.sourceFile = row.sourceFile,
@@ -778,6 +791,7 @@ def ingest_parsed_program(
                     """,
                     prog_id=prog_node_id,
                     program_id=program_id,
+                    sys_name=system_name,
                     method=EXTRACTION_METHOD,
                     rows=rule_rows,
                 )
@@ -829,7 +843,7 @@ def ingest_parsed_program(
                     MATCH (p:Program {id: $prog_id})
                     UNWIND $rows AS row
                     MERGE (c:Copybook {id: row.id})
-                    SET c.name = row.name, c.sourceFile = row.sourceFile, c.nodeType = 'Copybook'
+                    SET c.name = row.name, c.sourceFile = row.sourceFile, c.snippet = coalesce(row.snippet, c.snippet), c.nodeType = 'Copybook'
                     MERGE (p)-[r:INCLUDES]->(c)
                     SET r.sourceFile = $source_file, r.startLine = row.startLine, r.extractionMethod = $method
                     """,
