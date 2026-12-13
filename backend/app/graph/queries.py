@@ -14,12 +14,13 @@ ABSTRACTION_LEVELS = ("enterprise", "system", "program", "section", "paragraph",
 VALID_NODE_TYPES = {
     "Enterprise", "System", "Application", "Program", "Section", "Paragraph",
     "Function", "Class", "Module", "Copybook", "Variable", "DynamicCallTarget",
-    "File", "Table", "Column", "View", "StoredProcedure", "BusinessRule", "Rule",
+    "File", "Table", "Column", "View", "StoredProcedure", "Trigger", "Endpoint",
+    "BusinessRule", "Rule",
 }
 VALID_REL_TYPES = {
     "HAS_SYSTEM", "CONTAINS_PROGRAM", "CONTAINS", "DEFINES", "CHILD_OF",
     "CALLS", "DYNAMIC_CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES",
-    "INCLUDES", "REFERENCES", "HAS_COLUMN", "IMPORTS",
+    "INCLUDES", "REFERENCES", "HAS_COLUMN", "IMPORTS", "EXPOSES", "HAS_TRIGGER", "TESTS",
 }
 
 _CACHE_LOCK = threading.Lock()
@@ -138,24 +139,47 @@ def _collect_subgraph(rows: List[Dict[str, Any]], max_nodes: int) -> Dict[str, A
     }
 
 
-def get_graph_stats(db: Neo4jManager) -> Dict[str, Any]:
-    cached = _cache_get(("stats",))
+def get_graph_stats(db: Neo4jManager, project: Optional[str] = None) -> Dict[str, Any]:
+    proj = project.strip().upper() if project and project.strip() else None
+    cached = _cache_get(("stats", proj))
     if cached is not None:
         return cached
-    node_rows = db.run_read(
-        "MATCH (n) RETURN coalesce(n.nodeType, labels(n)[0]) AS nodeType, count(n) AS count ORDER BY count DESC"
-    )
-    rel_rows = db.run_read(
-        "MATCH ()-[r]->() RETURN type(r) AS relType, count(r) AS count ORDER BY count DESC"
-    )
+    if proj:
+        node_rows = db.run_read(
+            """
+            MATCH (n)
+            WHERE toUpper(coalesce(n.projectName, n.systemName, '')) = $proj
+            RETURN coalesce(n.nodeType, labels(n)[0]) AS nodeType, count(n) AS count
+            ORDER BY count DESC
+            """,
+            {"proj": proj},
+        )
+        rel_rows = db.run_read(
+            """
+            MATCH (a)-[r]->(b)
+            WHERE toUpper(coalesce(a.projectName, a.systemName, '')) = $proj
+              AND toUpper(coalesce(b.projectName, b.systemName, '')) = $proj
+            RETURN type(r) AS relType, count(r) AS count
+            ORDER BY count DESC
+            """,
+            {"proj": proj},
+        )
+    else:
+        node_rows = db.run_read(
+            "MATCH (n) RETURN coalesce(n.nodeType, labels(n)[0]) AS nodeType, count(n) AS count ORDER BY count DESC"
+        )
+        rel_rows = db.run_read(
+            "MATCH ()-[r]->() RETURN type(r) AS relType, count(r) AS count ORDER BY count DESC"
+        )
     total_nodes = sum(r["count"] for r in node_rows)
     total_edges = sum(r["count"] for r in rel_rows)
     return _cache_set(
-        ("stats",),
+        ("stats", proj),
         {
             "totalNodes": total_nodes,
             "totalEdges": total_edges,
             "isEmpty": total_nodes == 0,
+            "project": proj,
             "nodesByType": {r["nodeType"]: r["count"] for r in node_rows},
             "edgesByType": {r["relType"]: r["count"] for r in rel_rows},
         },
@@ -193,7 +217,7 @@ def get_overview_subgraph(
         rows = db.run_read(
             """
             MATCH (e:Enterprise)-[r:HAS_SYSTEM]->(s:System)
-            WHERE $sys IS NULL OR toUpper(s.name) = $sys
+            WHERE $sys IS NULL OR toUpper(coalesce(s.projectName, s.name, '')) = $sys
             RETURN e, r, s
             ORDER BY s.name
             SKIP $offset LIMIT $limit
@@ -204,11 +228,11 @@ def get_overview_subgraph(
         rows = db.run_read(
             """
             MATCH (s:System)-[r1:CONTAINS_PROGRAM|CONTAINS]->(p)
-            WHERE any(lbl IN labels(p) WHERE lbl IN ['Program', 'Table', 'View', 'StoredProcedure'])
-              AND ($sys IS NULL OR toUpper(s.name) = $sys)
-              AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
-            OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES|REFERENCES]->(target)
-            WHERE any(lbl IN labels(target) WHERE lbl IN ['Program', 'File', 'Table', 'View', 'StoredProcedure'])
+            WHERE any(lbl IN labels(p) WHERE lbl IN ['Program', 'Module', 'Application', 'Table', 'View', 'StoredProcedure', 'Trigger'])
+              AND ($sys IS NULL OR toUpper(coalesce(s.projectName, s.name, '')) = $sys OR toUpper(coalesce(p.projectName, p.systemName, '')) = $sys)
+              AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
+            OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES|REFERENCES|IMPORTS|TESTS|HAS_TRIGGER]->(target)
+            WHERE any(lbl IN labels(target) WHERE lbl IN ['Program', 'Module', 'File', 'Table', 'View', 'StoredProcedure', 'Trigger', 'Endpoint'])
             RETURN s, r1, p, r2, target
             ORDER BY s.name, p.name
             SKIP $offset LIMIT $limit
@@ -218,11 +242,12 @@ def get_overview_subgraph(
     elif lvl == "program":
         rows = db.run_read(
             """
-            MATCH (p:Program)
-            WHERE ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
-              AND ($sys IS NULL OR toUpper(coalesce(p.systemName, p.system, '')) = $sys)
-            OPTIONAL MATCH (p)-[r:CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|INCLUDES]->(t)
-            WHERE any(lbl IN labels(t) WHERE lbl IN ['Program', 'DynamicCallTarget', 'File', 'Table', 'View', 'Copybook', 'BusinessRule', 'Rule'])
+            MATCH (p)
+            WHERE (p:Program OR p:Module OR p:Table)
+              AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
+              AND ($sys IS NULL OR toUpper(coalesce(p.projectName, p.systemName, p.system, '')) = $sys)
+            OPTIONAL MATCH (p)-[r:CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|INCLUDES|IMPORTS|TESTS|REFERENCES|HAS_TRIGGER|EXPOSES|DEFINES]->(t)
+            WHERE any(lbl IN labels(t) WHERE lbl IN ['Program', 'Module', 'Class', 'Function', 'DynamicCallTarget', 'File', 'Table', 'View', 'StoredProcedure', 'Trigger', 'Endpoint', 'Copybook', 'BusinessRule', 'Rule'])
             RETURN p, r, t
             ORDER BY p.name
             SKIP $offset LIMIT $limit
@@ -232,12 +257,13 @@ def get_overview_subgraph(
     elif lvl == "section":
         rows = db.run_read(
             """
-            MATCH (p:Program)-[r1:DEFINES]->(sec)
-            WHERE any(lbl IN labels(sec) WHERE lbl IN ['Section', 'Function'])
-              AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
-              AND ($sys IS NULL OR toUpper(coalesce(p.systemName, p.system, '')) = $sys)
-            OPTIONAL MATCH (sec)-[r2:DEFINES]->(para)
-            WHERE 'Paragraph' IN labels(para)
+            MATCH (p)-[r1:DEFINES]->(sec)
+            WHERE (p:Program OR p:Module)
+              AND any(lbl IN labels(sec) WHERE lbl IN ['Section', 'Class', 'Function'])
+              AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
+              AND ($sys IS NULL OR toUpper(coalesce(p.projectName, p.systemName, p.system, '')) = $sys)
+            OPTIONAL MATCH (sec)-[r2:DEFINES|EXPOSES]->(para)
+            WHERE any(lbl IN labels(para) WHERE lbl IN ['Paragraph', 'Function', 'Endpoint'])
             RETURN p, r1, sec, r2, para
             ORDER BY p.name, sec.name
             SKIP $offset LIMIT $limit
@@ -247,13 +273,14 @@ def get_overview_subgraph(
     elif lvl == "paragraph":
         rows = db.run_read(
             """
-            MATCH (p:Program)-[:DEFINES*1..2]->(para)
-            WHERE any(lbl IN labels(para) WHERE lbl IN ['Paragraph', 'Function'])
-              AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
-              AND ($sys IS NULL OR toUpper(coalesce(p.systemName, p.system, '')) = $sys)
-            OPTIONAL MATCH (para)-[r:PERFORMS|CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES]->(t)
+            MATCH (p)-[:DEFINES*1..2]->(para)
+            WHERE (p:Program OR p:Module)
+              AND any(lbl IN labels(para) WHERE lbl IN ['Paragraph', 'Function'])
+              AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
+              AND ($sys IS NULL OR toUpper(coalesce(p.projectName, p.systemName, p.system, '')) = $sys)
+            OPTIONAL MATCH (para)-[r:PERFORMS|CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|EXPOSES]->(t)
             RETURN para, r, t
-            ORDER BY para.programId, para.name
+            ORDER BY coalesce(para.programId, ''), para.name
             SKIP $offset LIMIT $limit
             """,
             {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
@@ -261,13 +288,14 @@ def get_overview_subgraph(
     else:  # variable
         rows = db.run_read(
             """
-            MATCH (p:Program)-[:DEFINES]->(v:Variable)
-            WHERE ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
-              AND ($sys IS NULL OR toUpper(coalesce(p.systemName, p.system, '')) = $sys)
+            MATCH (p)-[rdef:DEFINES|HAS_COLUMN]->(v)
+            WHERE (v:Variable OR v:Column)
+              AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
+              AND ($sys IS NULL OR toUpper(coalesce(p.projectName, p.systemName, v.projectName, p.system, '')) = $sys)
             OPTIONAL MATCH (para:Paragraph)-[ru:USES]->(v)
             OPTIONAL MATCH (v)-[rc:CHILD_OF]->(parent:Variable)
-            RETURN p, v, ru, para, rc, parent
-            ORDER BY v.programId, v.name
+            RETURN p, rdef, v, ru, para, rc, parent
+            ORDER BY coalesce(v.programId, v.tableName, ''), v.name
             SKIP $offset LIMIT $limit
             """,
             {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
@@ -446,6 +474,7 @@ def search_entities(
     node_types: Optional[List[str]] = None,
     limit: int = 30,
     offset: int = 0,
+    system_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     q = (query or "").strip()
     if not q:
@@ -453,21 +482,24 @@ def search_entities(
     capped = max(1, min(limit, settings.graph_max_nodes))
     safe_offset = max(0, offset)
     valid_types = [t for t in (node_types or []) if t in VALID_NODE_TYPES]
+    sys_filter = system_id.strip().upper() if system_id and system_id.strip() else None
 
     rows = db.run_read(
         """
         MATCH (n)
         WHERE (size($types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $types)
+          AND ($sys IS NULL OR toUpper(coalesce(n.projectName, n.systemName, '')) = $sys)
           AND (
             toLower(coalesce(n.name, '')) CONTAINS toLower($q)
             OR toLower(coalesce(n.condition, '')) CONTAINS toLower($q)
             OR toLower(coalesce(n.sourceFile, '')) CONTAINS toLower($q)
+            OR toLower(coalesce(n.path, '')) CONTAINS toLower($q)
           )
         RETURN n
         ORDER BY coalesce(n.nodeType, labels(n)[0]), n.name
         SKIP $offset LIMIT $limit
         """,
-        {"q": q, "types": valid_types, "offset": safe_offset, "limit": capped},
+        {"q": q, "types": valid_types, "sys": sys_filter, "offset": safe_offset, "limit": capped},
     )
     return [_serialize_node(r["n"], include_heavy=False) for r in rows]
 

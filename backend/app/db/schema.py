@@ -16,6 +16,12 @@ SCHEMA_STATEMENTS = [
     "CREATE CONSTRAINT column_id_unique IF NOT EXISTS FOR (n:Column) REQUIRE n.id IS UNIQUE",
     "CREATE CONSTRAINT view_id_unique IF NOT EXISTS FOR (n:View) REQUIRE n.id IS UNIQUE",
     "CREATE CONSTRAINT proc_id_unique IF NOT EXISTS FOR (n:StoredProcedure) REQUIRE n.id IS UNIQUE",
+    "CREATE CONSTRAINT trigger_id_unique IF NOT EXISTS FOR (n:Trigger) REQUIRE n.id IS UNIQUE",
+    "CREATE CONSTRAINT app_id_unique IF NOT EXISTS FOR (n:Application) REQUIRE n.id IS UNIQUE",
+    "CREATE CONSTRAINT module_id_unique IF NOT EXISTS FOR (n:Module) REQUIRE n.id IS UNIQUE",
+    "CREATE CONSTRAINT class_id_unique IF NOT EXISTS FOR (n:Class) REQUIRE n.id IS UNIQUE",
+    "CREATE CONSTRAINT func_id_unique IF NOT EXISTS FOR (n:Function) REQUIRE n.id IS UNIQUE",
+    "CREATE CONSTRAINT endpoint_id_unique IF NOT EXISTS FOR (n:Endpoint) REQUIRE n.id IS UNIQUE",
     "CREATE CONSTRAINT dyn_call_id_unique IF NOT EXISTS FOR (n:DynamicCallTarget) REQUIRE n.id IS UNIQUE",
     "CREATE INDEX program_name_idx IF NOT EXISTS FOR (n:Program) ON (n.name)",
     "CREATE INDEX section_name_idx IF NOT EXISTS FOR (n:Section) ON (n.name)",
@@ -25,6 +31,11 @@ SCHEMA_STATEMENTS = [
     "CREATE INDEX rule_name_idx IF NOT EXISTS FOR (n:BusinessRule) ON (n.name)",
     "CREATE INDEX table_name_idx IF NOT EXISTS FOR (n:Table) ON (n.name)",
     "CREATE INDEX copybook_name_idx IF NOT EXISTS FOR (n:Copybook) ON (n.name)",
+    "CREATE INDEX module_name_idx IF NOT EXISTS FOR (n:Module) ON (n.name)",
+    "CREATE INDEX class_name_idx IF NOT EXISTS FOR (n:Class) ON (n.name)",
+    "CREATE INDEX func_name_idx IF NOT EXISTS FOR (n:Function) ON (n.name)",
+    "CREATE INDEX endpoint_name_idx IF NOT EXISTS FOR (n:Endpoint) ON (n.name)",
+    "CREATE INDEX trigger_name_idx IF NOT EXISTS FOR (n:Trigger) ON (n.name)",
 ]
 
 

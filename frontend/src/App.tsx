@@ -36,6 +36,8 @@ const DEFAULT_NODE_TYPES = [
   'Column',
   'View',
   'StoredProcedure',
+  'Trigger',
+  'Endpoint',
   'BusinessRule',
   'Rule',
   'Variable',
@@ -58,6 +60,9 @@ const DEFAULT_REL_TYPES = [
   'REFERENCES',
   'HAS_COLUMN',
   'IMPORTS',
+  'EXPOSES',
+  'HAS_TRIGGER',
+  'TESTS',
 ];
 
 export default function App() {
@@ -365,7 +370,7 @@ export default function App() {
     }
     setGraphError(null);
     try {
-      const res = await api.search(trimmed);
+      const res = await api.search(trimmed, undefined, 30, systemFilter || undefined);
       setSearchResults(res.results);
       setSearchStatus(res.results.length > 0 ? 'results' : 'no_match');
     } catch (err) {
@@ -417,7 +422,8 @@ export default function App() {
     setSelectedId(null);
     setDetails(null);
     try {
-      const res = await api.askAI(aiQuestion.trim());
+      const qText = aiQuestion.trim();
+      const res = systemFilter ? await api.askAI(qText, systemFilter) : await api.askAI(qText);
       if (reqId !== aiReqRef.current) return;
       setAiResponse(res);
       if (res.resolvedEntities.length > 0) {

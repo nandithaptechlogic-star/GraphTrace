@@ -20,7 +20,7 @@ interface IngestModalProps {
   onIngestComplete: () => void;
 }
 
-type IngestTab = 'samples' | 'files' | 'folder' | 'zip' | 'github';
+type IngestTab = 'samples' | 'files' | 'folder' | 'zip' | 'github' | 'mariadb';
 
 export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProps) {
   const [tab, setTab] = useState<IngestTab>('samples');
@@ -31,6 +31,11 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
   const [repoUrl, setRepoUrl] = useState('');
   const [branch, setBranch] = useState('');
   const [githubToken, setGithubToken] = useState('');
+  const [dbHost, setDbHost] = useState('127.0.0.1');
+  const [dbPort, setDbPort] = useState('3306');
+  const [dbUser, setDbUser] = useState('');
+  const [dbPassword, setDbPassword] = useState('');
+  const [dbName, setDbName] = useState('');
   const [systemName, setSystemName] = useState('');
   const [ingestKey, setIngestKey] = useState('');
   const [loading, setLoading] = useState(false);
@@ -157,6 +162,36 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
     }
   };
 
+  const handleMariadbSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dbUser.trim() || !dbName.trim()) {
+      setError('Enter database user and schema name.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.ingestMariadb(
+        {
+          host: dbHost.trim() || '127.0.0.1',
+          port: Number(dbPort) || 3306,
+          user: dbUser.trim(),
+          password: dbPassword,
+          database: dbName.trim(),
+          system_name: systemName.trim() || undefined,
+        },
+        ingestKey || undefined,
+      );
+      setReport(res);
+      setDbPassword('');
+      onIngestComplete();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'MariaDB schema introspection failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="modal-backdrop">
       <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="ingest-modal-title">
@@ -231,6 +266,18 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
             }}
           >
             <GitBranch size={13} /> GitHub URL
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'mariadb'}
+            className={`ingest-tab ${tab === 'mariadb' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('mariadb');
+              setError(null);
+            }}
+          >
+            <Database size={13} /> MariaDB Schema
           </button>
         </div>
 
@@ -401,6 +448,41 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
           </form>
         )}
 
+        {tab === 'mariadb' && (
+          <form onSubmit={handleMariadbSubmit} className="ingest-section">
+            <h3>Introspect MariaDB / MySQL Schema (Read-Only)</h3>
+            <p className="muted-text">
+              Queries only <code>information_schema</code> in a read-only transaction (no customer rows read, credentials stay in memory only).
+            </p>
+            <div className="two-col">
+              <input type="text" placeholder="Host (127.0.0.1)" value={dbHost} onChange={(e) => setDbHost(e.target.value)} />
+              <input type="text" placeholder="Port (3306)" value={dbPort} onChange={(e) => setDbPort(e.target.value)} />
+            </div>
+            <div className="two-col">
+              <input type="text" placeholder="Database User" value={dbUser} onChange={(e) => setDbUser(e.target.value)} />
+              <input
+                type="password"
+                placeholder="Password"
+                value={dbPassword}
+                onChange={(e) => setDbPassword(e.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <div className="two-col">
+              <input type="text" placeholder="Database Name (e.g. ceramicstudio)" value={dbName} onChange={(e) => setDbName(e.target.value)} />
+              <input
+                type="text"
+                placeholder="Project / System Namespace"
+                value={systemName}
+                onChange={(e) => setSystemName(e.target.value)}
+              />
+            </div>
+            <button type="submit" className="btn-primary-sm" disabled={loading}>
+              <Database size={14} /> {loading ? 'Introspecting Schema...' : 'Introspect MariaDB Schema'}
+            </button>
+          </form>
+        )}
+
         {error && <div className="error-box">{error}</div>}
 
         {report && (
@@ -437,8 +519,10 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
                     {r.status === 'ok' && r.counts && (
                       <div className="muted-text">
                         {'tables' in r.counts
-                          ? `Tables: ${r.counts.tables ?? 0}, Columns: ${r.counts.columns ?? 0}, FKs: ${r.counts.foreignKeys ?? 0}, Views: ${r.counts.views ?? 0}, Procedures: ${r.counts.procedures ?? 0}`
-                          : `Sections: ${r.counts.sections ?? 0}, Paragraphs: ${r.counts.paragraphs ?? 0}, Variables: ${r.counts.variables ?? 0}, Calls: ${r.counts.calls ?? 0}, Rules: ${r.counts.businessRules ?? 0}`}
+                          ? `Tables: ${r.counts.tables ?? 0}, Columns: ${r.counts.columns ?? 0}, FKs: ${r.counts.foreignKeys ?? 0}, Views: ${r.counts.views ?? 0}, Procedures: ${r.counts.procedures ?? 0}${typeof r.counts.triggers === 'number' ? `, Triggers: ${r.counts.triggers}` : ''}`
+                          : 'functions' in r.counts
+                            ? `Classes: ${r.counts.classes ?? 0}, Functions: ${r.counts.functions ?? 0}, Endpoints: ${r.counts.endpoints ?? 0}, Imports: ${r.counts.imports ?? 0}`
+                            : `Sections: ${r.counts.sections ?? 0}, Paragraphs: ${r.counts.paragraphs ?? 0}, Variables: ${r.counts.variables ?? 0}, Calls: ${r.counts.calls ?? 0}, Rules: ${r.counts.businessRules ?? 0}`}
                         {r.counts.unsupportedConstructs ? ` • Flagged EXEC blocks: ${r.counts.unsupportedConstructs}` : ''}
                       </div>
                     )}

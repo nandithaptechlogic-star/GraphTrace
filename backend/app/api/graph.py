@@ -27,8 +27,11 @@ def get_db_manager() -> Neo4jManager:
 
 
 @router.get("/stats")
-def graph_stats(db: Neo4jManager = Depends(get_db_manager)):
-    return get_graph_stats(db)
+def graph_stats(
+    project: Optional[str] = Query(default=None),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    return get_graph_stats(db, project=project)
 
 
 @router.get("/connection")
@@ -81,12 +84,13 @@ def graph_groups(
 def graph_search(
     q: str = Query(..., min_length=1, max_length=120),
     node_types: Optional[List[str]] = Query(default=None),
+    system_id: Optional[str] = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=10000),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
-    return {"query": q, "results": search_entities(db, settings, query=q, node_types=node_types, limit=limit, offset=offset)}
+    return {"query": q, "results": search_entities(db, settings, query=q, node_types=node_types, limit=limit, offset=offset, system_id=system_id)}
 
 
 @router.get("/expand/{node_id:path}")

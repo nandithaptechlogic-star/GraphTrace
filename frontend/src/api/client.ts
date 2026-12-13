@@ -67,7 +67,8 @@ async function requestJson<T>(path: string, init?: RequestInit, timeoutMs = 3000
 export const api = {
   health: () => requestJson<HealthResponse>('/api/health', undefined, 8000),
   connection: () => requestJson<Neo4jConnectionInfo>('/api/graph/connection', undefined, 8000),
-  stats: () => requestJson<GraphStats>('/api/graph/stats'),
+  stats: (project?: string) =>
+    requestJson<GraphStats>(project ? `/api/graph/stats?project=${encodeURIComponent(project)}` : '/api/graph/stats'),
   overview: (
     level: AbstractionLevel,
     limit = 140,
@@ -84,9 +85,10 @@ export const api = {
     const params = new URLSearchParams({ group_by: groupBy, limit: String(limit), offset: String(offset) });
     return requestJson<GroupClustersResponse>(`/api/graph/groups?${params.toString()}`);
   },
-  search: (q: string, nodeTypes?: string[], limit = 30) => {
+  search: (q: string, nodeTypes?: string[], limit = 30, systemId?: string) => {
     const params = new URLSearchParams({ q, limit: String(limit) });
     nodeTypes?.forEach((t) => params.append('node_types', t));
+    if (systemId) params.set('system_id', systemId);
     return requestJson<{ query: string; results: GraphNode[] }>(`/api/graph/search?${params.toString()}`);
   },
   expand: (nodeId: string, limit = 50, offset = 0) =>
@@ -165,19 +167,42 @@ export const api = {
       },
       180000,
     ),
+  ingestMariadb: (
+    payload: {
+      host: string;
+      port: number;
+      user: string;
+      password: string;
+      database: string;
+      system_name?: string;
+    },
+    ingestKey?: string,
+  ) =>
+    requestJson<IngestResponse>(
+      '/api/ingest/mariadb',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(ingestKey ? { 'X-Ingest-Key': ingestKey } : {}),
+        },
+        body: JSON.stringify(payload),
+      },
+      60000,
+    ),
   impact: (nodeId: string, direction: 'upstream' | 'downstream' | 'both' = 'both', maxDepth = 4) => {
     const params = new URLSearchParams({ direction, max_depth: String(maxDepth) });
     return requestJson<ImpactResponse>(
       `/api/impact/${encodeURIComponent(nodeId)}?${params.toString()}`,
     );
   },
-  askAI: (question: string) =>
+  askAI: (question: string, project?: string) =>
     requestJson<AIQueryResponse>(
       '/api/ai/query',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify(project ? { question, project } : { question }),
       },
       75000,
     ),

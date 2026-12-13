@@ -17,6 +17,8 @@ import zipfile
 from app.config import Settings
 from app.db.neo4j_client import Neo4jManager
 from app.db.schema import ensure_schema
+from app.ingestion.code_ingestor import ingest_parsed_code_project
+from app.ingestion.code_parser import CODE_PARSER_EXTENSIONS, MANIFEST_NAMES, parse_code_artifact
 from app.ingestion.graph_ingestor import ingest_parsed_program
 from app.ingestion.parser_service import (
     ALLOWED_SQL_EXTENSIONS,
@@ -29,7 +31,8 @@ from app.ingestion.sql_parser import parse_sql_ddl_file
 
 IGNORED_DIRS = {
     ".git", "node_modules", "dist", "build", "target", "__pycache__",
-    ".venv", "venv", ".idea", ".vscode", ".next", "coverage",
+    ".venv", "venv", "site-packages", "Lib", "Scripts",
+    ".idea", ".vscode", ".next", "coverage", ".pytest_cache",
 }
 
 MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
@@ -104,7 +107,15 @@ def discover_and_ingest_project(
 
     results: List[Dict[str, Any]] = []
     skipped_unsupported: List[str] = []
+    unsupported_by_ext: Dict[str, int] = {}
     copybooks_found: List[str] = []
+    parsed_code_batch: List[Dict[str, Any]] = []
+
+    project_ns = (
+        explicit_system.strip().upper()
+        if explicit_system and explicit_system.strip() and origin != "samples"
+        else None
+    )
 
     for fpath in all_files:
         rel_path = str(fpath.relative_to(root_dir)).replace("\\", "/")
@@ -151,24 +162,62 @@ def discover_and_ingest_project(
                 parsed_sql,
                 explicit_system=explicit_system,
                 project_meta=project_meta,
+                project_name=project_ns,
             )
             res["relativePath"] = rel_path
             results.append(res)
+        elif ext in CODE_PARSER_EXTENSIONS or fpath.name in MANIFEST_NAMES:
+            parsed_code = parse_code_artifact(fpath, relative_path=rel_path)
+            parsed_code["relativePath"] = rel_path
+            if parsed_code.get("status") == "ok":
+                parsed_code_batch.append(parsed_code)
+            results.append(
+                {
+                    "file": rel_path,
+                    "relativePath": rel_path,
+                    "language": parsed_code.get("language", "Code"),
+                    "status": parsed_code.get("status"),
+                    "error": parsed_code.get("error"),
+                    "counts": {
+                        "classes": len(parsed_code.get("classes") or []),
+                        "functions": len(parsed_code.get("functions") or []),
+                        "endpoints": len(parsed_code.get("endpoints") or []),
+                        "imports": len(parsed_code.get("imports") or []),
+                    }
+                    if parsed_code.get("status") == "ok"
+                    else None,
+                }
+            )
         else:
+            ext_key = ext or "[no-ext]"
+            unsupported_by_ext[ext_key] = unsupported_by_ext.get(ext_key, 0) + 1
             if len(skipped_unsupported) < 50:
                 skipped_unsupported.append(rel_path)
+
+    code_graph_summary = None
+    if parsed_code_batch:
+        code_proj = project_ns or (repo_url.rstrip("/").split("/")[-1].replace(".git", "") if repo_url else Path(root_dir).name) or "PROJECT"
+        code_graph_summary = ingest_parsed_code_project(
+            db=db,
+            parsed_files=parsed_code_batch,
+            project_name=code_proj,
+            project_meta=project_meta,
+        )
 
     succeeded = sum(1 for r in results if r.get("status") == "ok")
     failed = sum(1 for r in results if r.get("status") == "error")
     return {
         "origin": origin,
+        "projectName": project_ns or (code_graph_summary.get("project") if code_graph_summary else None),
         "repoUrl": repo_url,
         "branch": branch,
         "commit": commit,
         "discoveredFiles": len(all_files),
         "copybooksFound": copybooks_found,
-        "skippedUnsupportedCount": len(skipped_unsupported),
-        "skippedUnsupportedSample": skipped_unsupported[:15],
+        "skippedUnsupportedCount": sum(unsupported_by_ext.values()),
+        "unsupportedByExtension": dict(sorted(unsupported_by_ext.items(), key=lambda kv: -kv[1])),
+        "skippedUnsupportedSample": skipped_unsupported[:20],
+        "codeGraphSummary": code_graph_summary,
         "processed": len(results),
         "succeeded": succeeded,
         "failed": failed,

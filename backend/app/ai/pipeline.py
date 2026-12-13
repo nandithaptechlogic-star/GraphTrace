@@ -29,7 +29,8 @@ APPROVED_TEMPLATES = {
     "COPYBOOK_USAGE": "Find Copybooks included by COBOL Programs and vice versa",
     "BUSINESS_RULES_LOOKUP": "Find BusinessRules applied by a Program or matching a topic",
     "VARIABLE_USAGE_AND_IMPACT": "Find where a Variable is defined, parent records, and Paragraphs using it",
-    "LANDSCAPE_OVERVIEW": "Summarize Systems, Programs, Tables, and Files in the enterprise graph",
+    "API_ENDPOINTS_AND_FLOWS": "List backend API endpoints, routes, entry points, and frontend callers",
+    "LANDSCAPE_OVERVIEW": "Summarize Systems, Programs, Modules, Tables, Views, Procedures, and Files in the enterprise graph",
 }
 
 UNSUPPORTED_PATTERNS = (
@@ -71,7 +72,12 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
         "overview", "landscape", "copybook", "copybooks", "break", "breaks",
         "module", "modules", "exist", "exists", "existing", "present",
         "available", "list", "contain", "contains", "consist", "consists",
-        "have", "has", "had",
+        "have", "has", "had", "function", "functions", "class", "classes",
+        "route", "routes", "endpoint", "endpoints", "api", "apis",
+        "backend", "frontend", "defined", "define", "particular", "selected",
+        "important", "entry", "point", "points", "each", "declared",
+        "referenced", "trigger", "triggers", "foreign-key", "foreign-keys",
+        "primary-key", "primary-keys", "auto-increment",
     }
     candidates: List[str] = []
     for raw in raw_tokens:
@@ -83,16 +89,11 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
             continue
         candidates.append(cleaned_tok.upper())
 
-    if not candidates and re.search(
-        r"\b(application|applications|system|systems|enterprise|landscape|repository|repo|codebase|structure|architecture|overview|main)\b",
-        ql,
-    ):
-        return "landscape_overview", []
-
     has_copybook = bool(re.search(r"\b(copybook|copybooks|include|includes)\b", ql)) or ".cpy" in ql
+    has_api_endpoints = bool(re.search(r"\b(route|routes|endpoint|endpoints|api|apis|entry point|entry points)\b", ql))
     has_schema = bool(
         re.search(
-            r"\b(foreign key|primary key|column|columns|stored procedure|stored procedures|procedure|procedures|view|views|schema|schemas|ddl|reference|references)\b",
+            r"\b(foreign[- ]key|primary[- ]key|column|columns|stored procedure|stored procedures|procedure|procedures|view|views|trigger|triggers|schema|schemas|ddl|reference|references|referenced)\b",
             ql,
         )
     )
@@ -101,13 +102,24 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
     )
     has_file_io_verb = bool(re.search(r"\b(file|files|dataset|read|reads|write|writes)\b", ql)) or ".dat" in ql or ".rpt" in ql
     has_table_mention = bool(re.search(r"\b(table|tables|database)\b", ql))
-    has_calls = bool(re.search(r"\b(depend|depends|dependent|dependencies|call|calls|caller|callers|upstream|downstream|callee)\b", ql))
+    has_calls = bool(re.search(r"\b(depend|depends|dependent|dependencies|call|calls|caller|callers|upstream|downstream|callee|import|imports)\b", ql))
     has_impact = bool(
         re.search(r"\b(indirect|indirectly|impact|impacted|affect|affected|what happens|change|changes|modified|break)\b", ql)
     )
     has_vars = bool(
         re.search(r"\b(variable|variables|field|fields|data item|used|relationship|relationships)\b", ql)
     ) or "pic " in ql or any("-" in c for c in candidates)
+
+    if not candidates:
+        if has_api_endpoints:
+            return "api_endpoints", []
+        if has_schema or has_table_mention:
+            return "database_schema", []
+        if re.search(
+            r"\b(application|applications|system|systems|enterprise|landscape|repository|repo|codebase|structure|architecture|overview|main|module|modules)\b",
+            ql,
+        ):
+            return "landscape_overview", []
 
     if has_impact:
         return "multi_hop_impact", candidates
@@ -119,7 +131,9 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
 
     if has_copybook:
         return "copybook_usage", candidates
-    if has_schema:
+    if has_api_endpoints:
+        return "api_endpoints", candidates
+    if has_schema or (has_table_mention and not candidates):
         return "database_schema", candidates
     if has_rules:
         return "business_rules", candidates
@@ -129,7 +143,7 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
         return "program_dependencies", candidates
     if has_vars:
         return "variable_usage", candidates
-    if any(w in ql for w in ("explain", "purpose", "what does", "summarize", "overview", "describe", "responsibilities")):
+    if any(w in ql for w in ("explain", "purpose", "what does", "summarize", "overview", "describe", "responsibilities", "architecture")):
         if not candidates:
             return "landscape_overview", []
         return "program_summary", candidates
@@ -138,7 +152,12 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
     return "unsupported", []
 
 
-def _resolve_entities(db: Neo4jManager, tokens: List[str], preferred_types: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+def _resolve_entities(
+    db: Neo4jManager,
+    tokens: List[str],
+    preferred_types: Optional[List[str]] = None,
+    project: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     if not tokens:
         return []
     found: Dict[str, Dict[str, Any]] = {}
@@ -147,20 +166,24 @@ def _resolve_entities(db: Neo4jManager, tokens: List[str], preferred_types: Opti
             """
             MATCH (n)
             WHERE ($types IS NULL OR size($types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $types)
+              AND ($proj IS NULL OR toUpper(coalesce(n.projectName, n.systemName, '')) = $proj)
               AND (
                 toUpper(coalesce(n.name, '')) = $tok
                 OR toUpper(coalesce(n.qualifiedName, '')) = $tok
                 OR toUpper(coalesce(n.programId, '')) = $tok
+                OR toUpper(coalesce(n.shortName, '')) = $tok
                 OR toUpper(coalesce(n.name, '')) CONTAINS $tok
                 OR toUpper(coalesce(n.qualifiedName, '')) CONTAINS $tok
+                OR toUpper(coalesce(n.sourceFile, '')) CONTAINS $tok
+                OR toUpper(coalesce(n.path, '')) CONTAINS $tok
                 OR toUpper(coalesce(n.condition, '')) CONTAINS $tok
               )
             RETURN n
-            ORDER BY CASE WHEN toUpper(coalesce(n.qualifiedName, '')) = $tok OR toUpper(coalesce(n.name, '')) = $tok THEN 0 ELSE 1 END,
+            ORDER BY CASE WHEN toUpper(coalesce(n.qualifiedName, '')) = $tok OR toUpper(coalesce(n.name, '')) = $tok OR toUpper(coalesce(n.shortName, '')) = $tok THEN 0 ELSE 1 END,
                      coalesce(n.nodeType, labels(n)[0]), n.name
             LIMIT 12
             """,
-            {"tok": tok, "types": preferred_types or []},
+            {"tok": tok, "types": preferred_types or [], "proj": project},
         )
         for r in rows:
             sn = _serialize_node(r["n"])
@@ -174,9 +197,64 @@ def _execute_approved_template(
     intent: str,
     entities: List[Dict[str, Any]],
     tokens: List[str],
+    project: Optional[str] = None,
 ) -> Tuple[str, Dict[str, Any], List[Dict[str, Any]]]:
     """Select and run an approved parameterized Cypher template. Returns (template_name, subgraph, evidence_rows)."""
     max_nodes = min(80, settings.graph_max_nodes)
+
+    if intent == "api_endpoints":
+        template = "API_ENDPOINTS_AND_FLOWS"
+        rows = db.run_read(
+            """
+            MATCH (src)-[r:EXPOSES|CALLS]->(ep:Endpoint)
+            WHERE ($proj IS NULL OR toUpper(coalesce(ep.projectName, ep.systemName, '')) = $proj)
+            OPTIONAL MATCH (mod:Module)-[:DEFINES]->(src)
+            RETURN src, r, ep, mod
+            LIMIT 80
+            """,
+            {"proj": project},
+        )
+        ev = [
+            {
+                "endpoint": r["ep"].get("name"),
+                "method": r["ep"].get("method"),
+                "path": r["ep"].get("path"),
+                "relation": r["r"].type,
+                "component": (r["mod"].get("name") if r.get("mod") else None) or r["src"].get("name"),
+                "componentType": r["src"].get("nodeType"),
+                "sourceFile": r["r"].get("sourceFile") or r["ep"].get("sourceFile"),
+                "startLine": r["r"].get("startLine") or r["ep"].get("startLine") or 1,
+            }
+            for r in rows
+        ]
+        if not ev:
+            # Fallback to Module entry points if no HTTP endpoints exist (e.g. CLI/Rust entry points)
+            entry_rows = db.run_read(
+                """
+                MATCH (m:Module)
+                WHERE m.isEntryPoint = true
+                  AND ($proj IS NULL OR toUpper(coalesce(m.projectName, m.systemName, '')) = $proj)
+                OPTIONAL MATCH (m)-[r:IMPORTS|DEFINES]->(t)
+                RETURN m, r, t
+                LIMIT 60
+                """,
+                {"proj": project},
+            )
+            ev = [
+                {
+                    "endpoint": r["m"].get("name"),
+                    "method": "ENTRY",
+                    "path": r["m"].get("sourceFile"),
+                    "relation": r["r"].type if r.get("r") else "ENTRY_POINT",
+                    "component": r["t"].get("name") if r.get("t") else r["m"].get("name"),
+                    "componentType": r["m"].get("language") or "Module",
+                    "sourceFile": r["m"].get("sourceFile"),
+                    "startLine": r["m"].get("startLine") or 1,
+                }
+                for r in entry_rows
+            ]
+            return template, _collect_subgraph(entry_rows, max_nodes), ev
+        return template, _collect_subgraph(rows, max_nodes), ev
 
     if intent == "copybook_usage":
         template = "COPYBOOK_USAGE"
@@ -206,21 +284,24 @@ def _execute_approved_template(
 
     if intent == "database_schema":
         template = "DATABASE_SCHEMA_INFO"
-        target_ids = [e["id"] for e in entities if e["nodeType"] in ("Table", "View", "StoredProcedure", "Program")]
+        target_ids = [e["id"] for e in entities if e["nodeType"] in ("Table", "View", "StoredProcedure", "Trigger", "Program", "Module", "Function")]
         rows = db.run_read(
             """
             MATCH (t:Table)
-            WHERE size($ids) = 0 OR coalesce(t.id, elementId(t)) IN $ids
-            OPTIONAL MATCH (t)-[hc:HAS_COLUMN]->(col:Column)
+            WHERE (size($ids) = 0 OR coalesce(t.id, elementId(t)) IN $ids)
+              AND ($proj IS NULL OR toUpper(coalesce(t.projectName, t.systemName, '')) = $proj)
             OPTIONAL MATCH (t)-[fkOut:REFERENCES]->(refTbl:Table)
             OPTIONAL MATCH (srcTbl:Table)-[fkIn:REFERENCES]->(t)
+            OPTIONAL MATCH (t)-[ht:HAS_TRIGGER]->(trig:Trigger)
             OPTIONAL MATCH (acc)-[accRel:READS|WRITES]->(t)
-            RETURN t, hc, col, fkOut, refTbl, fkIn, srcTbl, accRel, acc
-            LIMIT 80
+            OPTIONAL MATCH (t)-[hc:HAS_COLUMN]->(col:Column)
+            RETURN t, hc, col, fkOut, refTbl, fkIn, srcTbl, ht, trig, accRel, acc
+            LIMIT 200
             """,
-            {"ids": target_ids[:5]},
+            {"ids": target_ids[:5], "proj": project},
         )
-        ev = []
+        ev_rels = []
+        ev_cols = []
         seen_ev = set()
         for r in rows:
             t_node = r["t"]
@@ -230,14 +311,14 @@ def _execute_approved_template(
                 key = ("fkOut", t_name, ref_name)
                 if key not in seen_ev:
                     seen_ev.add(key)
-                    ev.append(
+                    ev_rels.append(
                         {
                             "table": t_name,
                             "relation": "REFERENCES",
                             "relatedTable": ref_name,
                             "constraint": r["fkOut"].get("constraintName"),
                             "sourceFile": r["fkOut"].get("sourceFile") or t_node.get("sourceFile"),
-                            "startLine": r["fkOut"].get("startLine") or t_node.get("startLine"),
+                            "startLine": r["fkOut"].get("startLine") or t_node.get("startLine") or 1,
                         }
                     )
             if r.get("fkIn") and r.get("srcTbl"):
@@ -245,21 +326,37 @@ def _execute_approved_template(
                 key = ("fkIn", src_name, t_name)
                 if key not in seen_ev:
                     seen_ev.add(key)
-                    ev.append(
+                    ev_rels.append(
                         {
                             "table": src_name,
                             "relation": "REFERENCES",
                             "relatedTable": t_name,
                             "constraint": r["fkIn"].get("constraintName"),
                             "sourceFile": r["fkIn"].get("sourceFile") or r["srcTbl"].get("sourceFile"),
-                            "startLine": r["fkIn"].get("startLine") or r["srcTbl"].get("startLine"),
+                            "startLine": r["fkIn"].get("startLine") or r["srcTbl"].get("startLine") or 1,
+                        }
+                    )
+            if r.get("trig") and r.get("ht"):
+                tr_name = r["trig"].get("name")
+                key = ("trig", t_name, tr_name)
+                if key not in seen_ev:
+                    seen_ev.add(key)
+                    ev_rels.append(
+                        {
+                            "accessor": tr_name,
+                            "accessorType": "Trigger",
+                            "operation": f"{r['ht'].get('timing', '')} {r['ht'].get('event', '')}".strip() or "TRIGGER",
+                            "table": t_name,
+                            "origin": r["ht"].get("relationshipOrigin"),
+                            "sourceFile": r["trig"].get("sourceFile"),
+                            "startLine": r["trig"].get("startLine") or 1,
                         }
                     )
             if r.get("acc") and r.get("accRel"):
                 key = ("acc", r["acc"].get("name"), r["accRel"].type, t_name)
                 if key not in seen_ev:
                     seen_ev.add(key)
-                    ev.append(
+                    ev_rels.append(
                         {
                             "accessor": r["acc"].get("name"),
                             "accessorType": r["acc"].get("nodeType") or "Entity",
@@ -267,24 +364,25 @@ def _execute_approved_template(
                             "table": t_name,
                             "origin": r["accRel"].get("relationshipOrigin"),
                             "sourceFile": r["accRel"].get("sourceFile") or t_node.get("sourceFile"),
-                            "startLine": r["accRel"].get("startLine"),
+                            "startLine": r["accRel"].get("startLine") or 1,
                         }
                     )
             if r.get("col"):
                 col_name = r["col"].get("name")
                 key = ("col", t_name, col_name)
-                if key not in seen_ev and len(ev) < 40:
+                if key not in seen_ev and len(ev_cols) < 40:
                     seen_ev.add(key)
-                    ev.append(
+                    ev_cols.append(
                         {
                             "table": t_name,
                             "column": col_name,
                             "dataType": r["col"].get("dataType"),
                             "isPrimaryKey": r["col"].get("isPrimaryKey"),
                             "sourceFile": t_node.get("sourceFile"),
-                            "startLine": t_node.get("startLine"),
+                            "startLine": t_node.get("startLine") or 1,
                         }
                     )
+        ev = ev_rels + ev_cols
         return template, _collect_subgraph(rows, max_nodes), ev
 
     if intent == "landscape_overview":
@@ -292,11 +390,13 @@ def _execute_approved_template(
         rows = db.run_read(
             """
             MATCH (s:System)-[r1:CONTAINS_PROGRAM|CONTAINS]->(p)
-            WHERE p:Program OR p:Table
-            OPTIONAL MATCH (p)-[r2:CALLS|DYNAMIC_CALLS|READS|WRITES|REFERENCES|INCLUDES]->(t)
+            WHERE (p:Program OR p:Module OR p:Table OR p:View OR p:StoredProcedure OR p:Trigger)
+              AND ($proj IS NULL OR toUpper(coalesce(s.projectName, s.name, '')) = $proj OR toUpper(coalesce(p.projectName, p.systemName, '')) = $proj)
+            OPTIONAL MATCH (p)-[r2:CALLS|DYNAMIC_CALLS|READS|WRITES|REFERENCES|INCLUDES|IMPORTS|TESTS|HAS_TRIGGER]->(t)
             RETURN s, r1, p, r2, t
             LIMIT 80
-            """
+            """,
+            {"proj": project},
         )
         ev = [
             {
@@ -375,24 +475,18 @@ def _execute_approved_template(
 
     if intent == "program_dependencies":
         template = "PROGRAM_DEPENDENTS_AND_CALLS"
-        target_ids = [e["id"] for e in entities if e["nodeType"] in ("Program", "File", "Variable")]
+        target_ids = [
+            e["id"]
+            for e in entities
+            if e["nodeType"] in ("Program", "Module", "Class", "Function", "Endpoint", "File", "Table", "Variable")
+        ]
         if not target_ids:
             return template, {"nodes": [], "edges": []}, []
-        rows = db.run_read(
-            """
-            MATCH (target) WHERE target.id IN $ids
-            OPTIONAL MATCH (up)-[r_up:CALLS|READS|WRITES|USES*1..3]->(target)
-            OPTIONAL MATCH (target)-[r_down:CALLS|READS|WRITES|APPLIES|DEFINES*1..2]->(down)
-            RETURN target, r_up, up, r_down, down
-            LIMIT 80
-            """,
-            {"ids": target_ids[:3]},
-        )
         ev_rows = db.run_read(
             """
             MATCH (target) WHERE target.id IN $ids
-            OPTIONAL MATCH (caller)-[ru:CALLS|READS|WRITES|USES]->(target)
-            OPTIONAL MATCH (target)-[rd:CALLS|READS|WRITES|APPLIES]->(callee)
+            OPTIONAL MATCH (caller)-[ru:CALLS|READS|WRITES|USES|IMPORTS|TESTS|EXPOSES|REFERENCES]->(target)
+            OPTIONAL MATCH (target)-[rd:CALLS|READS|WRITES|APPLIES|IMPORTS|TESTS|EXPOSES|REFERENCES]->(callee)
             RETURN target.name AS targetName,
                    target.nodeType AS targetType,
                    caller.name AS upstreamEntity,
@@ -409,12 +503,11 @@ def _execute_approved_template(
             """,
             {"ids": target_ids[:3]},
         )
-        # Re-collect clean 1-hop + path nodes for visualization
         vis_rows = db.run_read(
             """
             MATCH (target) WHERE target.id IN $ids
-            OPTIONAL MATCH (caller)-[ru:CALLS|READS|WRITES|USES]->(target)
-            OPTIONAL MATCH (target)-[rd:CALLS|READS|WRITES|APPLIES]->(callee)
+            OPTIONAL MATCH (caller)-[ru:CALLS|READS|WRITES|USES|IMPORTS|TESTS|EXPOSES|REFERENCES]->(target)
+            OPTIONAL MATCH (target)-[rd:CALLS|READS|WRITES|APPLIES|IMPORTS|TESTS|EXPOSES|REFERENCES]->(callee)
             RETURN target, ru, caller, rd, callee
             LIMIT 80
             """,
@@ -599,13 +692,13 @@ def _execute_approved_template(
 
     # Default: PROGRAM_SUMMARY
     template = "PROGRAM_SUMMARY"
-    prog_ids = [e["id"] for e in entities if e["nodeType"] == "Program"]
+    prog_ids = [e["id"] for e in entities if e["nodeType"] in ("Program", "Module", "Class", "Function")]
     if not prog_ids:
         return template, {"nodes": [], "edges": []}, []
     rows = db.run_read(
         """
-        MATCH (p:Program) WHERE p.id IN $ids
-        OPTIONAL MATCH (p)-[r:DEFINES|CALLS|READS|WRITES|APPLIES]->(t)
+        MATCH (p) WHERE p.id IN $ids
+        OPTIONAL MATCH (p)-[r:DEFINES|CALLS|READS|WRITES|APPLIES|IMPORTS|EXPOSES|TESTS]->(t)
         WHERE NOT t:Variable
         RETURN p, r, t
         LIMIT 80
@@ -669,6 +762,8 @@ def _build_citations(evidence_rows: List[Dict[str, Any]], entities: List[Dict[st
             or row.get("file")
             or row.get("table")
             or row.get("copybook")
+            or row.get("component")
+            or row.get("endpoint")
         )
         if name and (src or line):
             key = (str(name), "Evidence", src, line)
@@ -782,6 +877,16 @@ def _deterministic_explanation(intent: str, evidence_rows: List[Dict[str, Any]],
                 lines.append(f"Column {r['table']}.{r['column']} : {r.get('dataType')}{pk}")
         return "Database Schema & Table Relationship Evidence:\n- " + "\n- ".join(dict.fromkeys(lines))
 
+    if intent == "api_endpoints":
+        lines = sorted(
+            {
+                f"{r['component']} ({r['componentType']}) {r['relation']} {r['endpoint']} ({r.get('sourceFile')}:{r.get('startLine')})"
+                for r in evidence_rows
+                if r.get("endpoint")
+            }
+        )
+        return "Discovered API endpoints & entry points from Neo4j:\n- " + "\n- ".join(lines[:25])
+
     if intent == "landscape_overview":
         progs = sorted(
             {
@@ -833,7 +938,9 @@ async def run_nl_query(
     db: Neo4jManager,
     settings: Settings,
     provider: Optional[AIProvider] = None,
+    project: Optional[str] = None,
 ) -> Dict[str, Any]:
+    proj = project.strip().upper() if project and project.strip() else None
     cleaned = (question or "").strip()
     if len(cleaned) < 3:
         return {
@@ -875,21 +982,21 @@ async def run_nl_query(
     if intent == "copybook_usage":
         preferred_types = ["Copybook", "Program"]
     elif intent == "database_schema":
-        preferred_types = ["Table", "View", "StoredProcedure", "Column", "Program"]
+        preferred_types = ["Table", "View", "StoredProcedure", "Trigger", "Column", "Program", "Module", "Function"]
     elif intent == "file_dependencies":
-        preferred_types = ["File", "Table", "View", "StoredProcedure", "Program"]
+        preferred_types = ["File", "Table", "View", "StoredProcedure", "Program", "Module", "Function"]
     elif intent in ("variable_usage", "multi_hop_impact"):
-        preferred_types = ["Program", "Variable", "File", "Table", "Paragraph", "Section", "Function"]
+        preferred_types = ["Program", "Module", "Class", "Function", "Variable", "File", "Table", "Paragraph", "Section", "Endpoint"]
     elif intent in ("program_dependencies", "program_summary", "program_combined"):
-        preferred_types = ["Program", "File", "Table", "Variable"]
+        preferred_types = ["Program", "Module", "Class", "Function", "Endpoint", "File", "Table", "Variable"]
     elif intent == "business_rules":
         preferred_types = ["Program", "BusinessRule", "Rule"]
 
-    resolved = _resolve_entities(db, tokens, preferred_types=preferred_types)
+    resolved = _resolve_entities(db, tokens, preferred_types=preferred_types, project=proj)
     if not resolved and preferred_types:
-        resolved = _resolve_entities(db, tokens, preferred_types=None)
+        resolved = _resolve_entities(db, tokens, preferred_types=None, project=proj)
 
-    if intent not in ("landscape_overview", "business_rules", "copybook_usage", "database_schema") and not resolved:
+    if intent not in ("landscape_overview", "business_rules", "copybook_usage", "database_schema", "api_endpoints") and not resolved:
         return {
             "question": cleaned,
             "status": "insufficient_evidence",
@@ -946,7 +1053,7 @@ async def run_nl_query(
         }
 
     template_name, subgraph, evidence_rows = _execute_approved_template(
-        db, settings, intent, selected_entities, tokens
+        db, settings, intent, selected_entities, tokens, project=proj
     )
     citations = _build_citations(evidence_rows, selected_entities)
 

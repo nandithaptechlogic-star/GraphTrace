@@ -137,6 +137,14 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
       },
     },
     {
+      selector: 'edge[type = "IMPORTS"], edge[type = "EXPOSES"], edge[type = "HAS_TRIGGER"]',
+      style: {
+        width: 1.9,
+        'line-color': isDark ? '#34d399' : '#059669',
+        'target-arrow-color': isDark ? '#34d399' : '#059669',
+      },
+    },
+    {
       selector: 'edge[type = "APPLIES"]',
       style: {
         'line-color': isDark ? '#a78bfa' : '#7c3aed',

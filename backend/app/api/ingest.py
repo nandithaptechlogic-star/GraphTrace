@@ -13,7 +13,9 @@ from pydantic import BaseModel, Field
 from app.config import Settings, get_settings
 from app.db.neo4j_client import Neo4jManager
 from app.db.schema import ensure_schema
+from app.ingestion.code_parser import CODE_PARSER_EXTENSIONS, MANIFEST_NAMES
 from app.ingestion.graph_ingestor import ingest_directory
+from app.ingestion.mariadb_ingestor import MariaDBIngestionError, ingest_mariadb_schema
 from app.ingestion.parser_service import ALLOWED_UPLOAD_EXTENSIONS
 from app.ingestion.project_ingestor import (
     MAX_ARCHIVE_BYTES,
@@ -98,12 +100,14 @@ async def ingest_uploaded_files(
                 continue
 
             ext = Path(norm_rel).suffix.lower()
-            if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+            allowed_here = ALLOWED_UPLOAD_EXTENSIONS | CODE_PARSER_EXTENSIONS
+            is_manifest = Path(norm_rel).name in MANIFEST_NAMES
+            if ext not in allowed_here and not is_manifest:
                 pre_errors.append(
                     {
                         "file": norm_rel,
                         "status": "error",
-                        "error": f"Unsupported file extension '{ext}'. Allowed: .cbl, .cob, .cpy, .sql, .ddl",
+                        "error": f"Unsupported file extension '{ext}'. Allowed: .cbl, .cob, .cpy, .sql, .ddl, .py, .js, .jsx, .ts, .tsx, .html, .rs",
                     }
                 )
                 continue
@@ -191,6 +195,34 @@ async def ingest_project_zip(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class MariaDBIngestRequest(BaseModel):
+    host: str = Field(default="127.0.0.1", min_length=1, max_length=120)
+    port: int = Field(default=3306, ge=1, le=65535)
+    user: str = Field(..., min_length=1, max_length=120)
+    password: str = Field(default="", max_length=256)
+    database: str = Field(..., min_length=1, max_length=120)
+    system_name: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/mariadb", dependencies=[Depends(verify_ingest_key)])
+def ingest_mariadb_database(
+    payload: MariaDBIngestRequest,
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    try:
+        return ingest_mariadb_schema(
+            db=db,
+            host=payload.host,
+            port=payload.port,
+            user=payload.user,
+            password=payload.password,
+            database=payload.database,
+            system_name=payload.system_name,
+        )
+    except MariaDBIngestionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/github", dependencies=[Depends(verify_ingest_key)])
 def ingest_github_project(
     payload: GitHubIngestRequest,
@@ -207,4 +239,32 @@ def ingest_github_project(
             explicit_system=payload.system_name,
         )
     except ProjectIngestionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class MariaDBIngestRequest(BaseModel):
+    host: str = Field(default="127.0.0.1", min_length=1, max_length=120)
+    port: int = Field(default=3306, ge=1, le=65535)
+    user: str = Field(..., min_length=1, max_length=120)
+    password: str = Field(default="", max_length=256)
+    database: str = Field(..., min_length=1, max_length=120)
+    system_name: Optional[str] = Field(default=None, max_length=80)
+
+
+@router.post("/mariadb", dependencies=[Depends(verify_ingest_key)])
+def ingest_mariadb_database(
+    payload: MariaDBIngestRequest,
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    try:
+        return ingest_mariadb_schema(
+            db=db,
+            host=payload.host,
+            port=payload.port,
+            user=payload.user,
+            password=payload.password,
+            database=payload.database,
+            system_name=payload.system_name,
+        )
+    except MariaDBIngestionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

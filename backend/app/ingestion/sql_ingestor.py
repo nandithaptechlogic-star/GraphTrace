@@ -14,6 +14,7 @@ def ingest_parsed_sql(
     enterprise_name: str = "COGNIVEX-ENTERPRISE",
     explicit_system: Optional[str] = None,
     project_meta: Optional[Dict[str, Any]] = None,
+    project_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     if parsed_sql.get("status") != "ok":
         return {
@@ -30,6 +31,8 @@ def ingest_parsed_sql(
     views = parsed_sql.get("views") or []
     procs = parsed_sql.get("procedures") or []
     meta = project_meta or {}
+    proj = project_name.strip().upper() if project_name and project_name.strip() else None
+    id_prefix = f"{proj}:" if proj else ""
 
     index_by_table: Dict[str, List[str]] = {}
     for idx in indexes:
@@ -42,8 +45,8 @@ def ingest_parsed_sql(
         sql_schema = str(tbl.get("schemaName") or "DEFAULT").upper()
         t_name = str(tbl["name"]).upper()
         qname = str(tbl.get("qualifiedName") or f"{sql_schema}.{t_name}").upper()
-        t_id = f"table:{qname}"
-        sys_name = (explicit_system or sql_schema or "DATABASE-SCHEMA").upper()
+        t_id = f"table:{id_prefix}{qname}"
+        sys_name = (proj or explicit_system or sql_schema or "DATABASE-SCHEMA").upper()
         sys_id = f"sys:{sys_name}"
 
         table_rows.append(
@@ -65,7 +68,7 @@ def ingest_parsed_sql(
         for col in tbl.get("columns") or []:
             col_rows.append(
                 {
-                    "id": f"col:{qname}:{col['name']}",
+                    "id": f"col:{id_prefix}{qname}:{col['name']}",
                     "name": col["name"],
                     "tableId": t_id,
                     "tableName": t_name,
@@ -84,8 +87,8 @@ def ingest_parsed_sql(
         tgt_q = str(fk.get("targetQualifiedName") or f"{tgt_schema}.{tgt_name}").upper()
         fk_rows.append(
             {
-                "srcId": f"table:{src_q}",
-                "tgtId": f"table:{tgt_q}",
+                "srcId": f"table:{id_prefix}{src_q}",
+                "tgtId": f"table:{id_prefix}{tgt_q}",
                 "tgtName": tgt_name,
                 "tgtSchema": tgt_schema,
                 "tgtQ": tgt_q,
@@ -102,8 +105,8 @@ def ingest_parsed_sql(
         v_schema = str(v.get("schemaName") or "DEFAULT").upper()
         v_name = str(v["name"]).upper()
         v_q = str(v.get("qualifiedName") or f"{v_schema}.{v_name}").upper()
-        vid = f"view:{v_q}"
-        sys_name = (explicit_system or v_schema or "DATABASE-SCHEMA").upper()
+        vid = f"view:{id_prefix}{v_q}"
+        sys_name = (proj or explicit_system or v_schema or "DATABASE-SCHEMA").upper()
         view_rows.append(
             {
                 "id": vid,
@@ -122,7 +125,7 @@ def ingest_parsed_sql(
             view_dep_rows.append(
                 {
                     "vid": vid,
-                    "tid": f"table:{dep_q}",
+                    "tid": f"table:{id_prefix}{dep_q}",
                     "tname": str(dep["table"]).upper(),
                     "tschema": str(dep.get("schemaName") or v_schema).upper(),
                     "tqname": dep_q,
@@ -137,8 +140,8 @@ def ingest_parsed_sql(
         sp_schema = str(p.get("schemaName") or "DEFAULT").upper()
         sp_name = str(p["name"]).upper()
         sp_q = str(p.get("qualifiedName") or f"{sp_schema}.{sp_name}").upper()
-        pid = f"sproc:{sp_q}"
-        sys_name = (explicit_system or sp_schema or "DATABASE-SCHEMA").upper()
+        pid = f"sproc:{id_prefix}{sp_q}"
+        sys_name = (proj or explicit_system or sp_schema or "DATABASE-SCHEMA").upper()
         proc_rows.append(
             {
                 "id": pid,
@@ -156,7 +159,7 @@ def ingest_parsed_sql(
             dep_q = str(op.get("qualifiedName") or f"{sp_schema}.{op['table']}").upper()
             row = {
                 "pid": pid,
-                "tid": f"table:{dep_q}",
+                "tid": f"table:{id_prefix}{dep_q}",
                 "tname": str(op["table"]).upper(),
                 "tschema": str(op.get("schemaName") or sp_schema).upper(),
                 "tqname": dep_q,
@@ -177,13 +180,14 @@ def ingest_parsed_sql(
                     WITH e
                     UNWIND $rows AS row
                     MERGE (s:System {id: row.sysId})
-                    SET s.name = row.sysName, s.nodeType = 'System'
+                    SET s.name = row.sysName, s.projectName = coalesce($proj, row.sysName), s.nodeType = 'System'
                     MERGE (e)-[:HAS_SYSTEM]->(s)
                     MERGE (t:Table {id: row.id})
                     SET t.name = row.name,
                         t.schemaName = row.schemaName,
                         t.qualifiedName = row.qualifiedName,
                         t.systemName = row.sysName,
+                        t.projectName = coalesce($proj, row.sysName),
                         t.primaryKeys = row.primaryKeys,
                         t.indexes = row.indexes,
                         t.constraints = row.constraints,
@@ -200,6 +204,7 @@ def ingest_parsed_sql(
                     ent_name=enterprise_name,
                     source_file=source_file,
                     origin=meta.get("origin"),
+                    proj=proj,
                     rows=table_rows,
                 )
 
@@ -212,6 +217,7 @@ def ingest_parsed_sql(
                     SET c.name = row.name,
                         c.tableName = row.tableName,
                         c.schemaName = row.schemaName,
+                        c.projectName = coalesce($proj, c.projectName),
                         c.dataType = row.dataType,
                         c.nullable = row.nullable,
                         c.isPrimaryKey = row.isPrimaryKey,
@@ -221,6 +227,7 @@ def ingest_parsed_sql(
                     MERGE (t)-[:HAS_COLUMN {relationshipOrigin: 'declared_ddl'}]->(c)
                     """,
                     source_file=source_file,
+                    proj=proj,
                     rows=col_rows,
                 )
 
@@ -249,13 +256,14 @@ def ingest_parsed_sql(
                     WITH e
                     UNWIND $rows AS row
                     MERGE (s:System {id: row.sysId})
-                    SET s.name = row.sysName, s.nodeType = 'System'
+                    SET s.name = row.sysName, s.projectName = coalesce($proj, row.sysName), s.nodeType = 'System'
                     MERGE (e)-[:HAS_SYSTEM]->(s)
                     MERGE (v:View {id: row.id})
                     SET v.name = row.name,
                         v.schemaName = row.schemaName,
                         v.qualifiedName = row.qualifiedName,
                         v.systemName = row.sysName,
+                        v.projectName = coalesce($proj, row.sysName),
                         v.sourceFile = $source_file,
                         v.startLine = row.startLine,
                         v.endLine = row.endLine,
@@ -265,6 +273,7 @@ def ingest_parsed_sql(
                     MERGE (s)-[:CONTAINS]->(v)
                     """,
                     source_file=source_file,
+                    proj=proj,
                     rows=view_rows,
                 )
             if view_dep_rows:
@@ -289,13 +298,14 @@ def ingest_parsed_sql(
                     WITH e
                     UNWIND $rows AS row
                     MERGE (s:System {id: row.sysId})
-                    SET s.name = row.sysName, s.nodeType = 'System'
+                    SET s.name = row.sysName, s.projectName = coalesce($proj, row.sysName), s.nodeType = 'System'
                     MERGE (e)-[:HAS_SYSTEM]->(s)
                     MERGE (sp:StoredProcedure {id: row.id})
                     SET sp.name = row.name,
                         sp.schemaName = row.schemaName,
                         sp.qualifiedName = row.qualifiedName,
                         sp.systemName = row.sysName,
+                        sp.projectName = coalesce($proj, row.sysName),
                         sp.sourceFile = $source_file,
                         sp.startLine = row.startLine,
                         sp.endLine = row.endLine,
@@ -305,6 +315,7 @@ def ingest_parsed_sql(
                     MERGE (s)-[:CONTAINS]->(sp)
                     """,
                     source_file=source_file,
+                    proj=proj,
                     rows=proc_rows,
                 )
             for rel_type, op_rows in (("READS", proc_read_rows), ("WRITES", proc_write_rows)):
