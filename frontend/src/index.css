@@ -1277,43 +1277,99 @@ button:disabled {
 }
 
 .err-text {
-  color: var(--accent);
+  color: var(--danger);
 }
 
-.export-group {
+.download-menu-wrap {
+  position: relative;
   display: inline-flex;
+}
+
+.download-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 196px;
+  padding: 5px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: popoverIn 150ms var(--ease-out);
+}
+
+.download-menu-item {
+  width: 100%;
+  display: flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 5px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--surface-alt);
-}
-
-.muted-icon {
-  color: var(--muted);
-  margin-right: 2px;
-}
-
-.btn-export-sm {
+  gap: 8px;
+  padding: 7px 9px;
   border: none;
+  border-radius: 6px;
   background: transparent;
   color: var(--ink);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.download-menu-item:hover {
+  background: var(--surface-hover);
+}
+
+.menu-ext {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
   font-weight: 600;
-  padding: 3px 6px;
+  color: var(--muted);
+  padding: 1px 5px;
   border-radius: 4px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+@keyframes popoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.inspector-popover {
+  animation: popoverIn 180ms var(--ease-out);
+}
+
+button,
+select {
   cursor: pointer;
 }
 
-.btn-export-sm:hover:not(:disabled) {
-  background: var(--accent-soft);
-  color: var(--accent);
+button:focus-visible,
+select:focus-visible,
+[role='menuitem']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
-.btn-export-sm:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .modal-compact {

@@ -410,10 +410,13 @@ describe('CogniVex App UI & State Regression Suite', () => {
     expect(searchInput.value).toBe('');
     expect(screen.getByRole('button', { name: /^Program \(4\)$/i })).toHaveClass('on');
 
-    // Exports JSON, CSV, SVG cleanly
-    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
-    fireEvent.click(screen.getByRole('button', { name: 'CSV' }));
-    fireEvent.click(screen.getByRole('button', { name: 'SVG' }));
+    // Downloads JSON, CSV, SVG cleanly via the Download as menu
+    fireEvent.click(screen.getByRole('button', { name: /Download as/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Graph Data \(JSON\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Download as/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Table \(CSV\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Download as/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Vector \(SVG\)/i }));
     expect(createObjectUrlMock).toHaveBeenCalledTimes(3);
     expect(clickSpy).toHaveBeenCalledTimes(3);
   });

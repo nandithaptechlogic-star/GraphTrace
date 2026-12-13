@@ -5,13 +5,16 @@ import dagre from 'cytoscape-dagre';
 // @ts-expect-error cytoscape-fcose has no bundled TS declarations
 import fcose from 'cytoscape-fcose';
 import {
+  ChevronDown,
   Download,
   Expand,
+  FileCode2,
+  FileJson,
+  FileSpreadsheet,
+  Image as ImageIcon,
   Map as MapIcon,
   Maximize2,
   Minimize2,
-  PanelRightClose,
-  PanelRightOpen,
   RotateCcw,
   X,
   ZoomIn,
@@ -63,8 +66,6 @@ interface GraphCanvasProps {
   onCollapseExpanded?: () => void;
   onResetView: () => void;
   truncated?: boolean;
-  inspectorOpen?: boolean;
-  onToggleInspector?: () => void;
 }
 
 function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
@@ -284,8 +285,6 @@ export function GraphCanvas({
   onCollapseExpanded,
   onResetView,
   truncated,
-  inspectorOpen = true,
-  onToggleInspector,
 }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
@@ -306,7 +305,27 @@ export function GraphCanvas({
     hint: string;
   } | null>(null);
   const [showMinimap, setShowMinimap] = useState(true);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
   const minimapBoundsRef = useRef<{ minX: number; minY: number; scale: number; padX: number; padY: number } | null>(
     null,
   );
@@ -944,32 +963,75 @@ export function GraphCanvas({
           >
             <MapIcon size={15} />
           </button>
-          {onToggleInspector && (
+          <div className="download-menu-wrap" ref={exportMenuRef}>
             <button
               type="button"
-              className={`icon-btn ${inspectorOpen ? 'active-chip' : ''}`}
-              title={inspectorOpen ? 'Hide inspector panel' : 'Show inspector panel'}
-              aria-label={inspectorOpen ? 'Hide inspector panel' : 'Show inspector panel'}
-              onClick={onToggleInspector}
+              className="btn-secondary-sm"
+              disabled={nodes.length === 0}
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+              title="Download graph as image or data"
+              onClick={() => setExportMenuOpen((prev) => !prev)}
             >
-              {inspectorOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+              <Download size={14} /> <span>Download as</span> <ChevronDown size={13} />
             </button>
-          )}
-          <span className="export-group" title="Export visible graph">
-            <Download size={13} className="muted-icon" />
-            <button type="button" className="btn-export-sm" disabled={nodes.length === 0} onClick={handleExportJson}>
-              JSON
-            </button>
-            <button type="button" className="btn-export-sm" disabled={nodes.length === 0} onClick={handleExportCsv}>
-              CSV
-            </button>
-            <button type="button" className="btn-export-sm" disabled={nodes.length === 0} onClick={handleExportPng}>
-              PNG
-            </button>
-            <button type="button" className="btn-export-sm" disabled={nodes.length === 0} onClick={handleExportSvg}>
-              SVG
-            </button>
-          </span>
+            {exportMenuOpen && (
+              <div className="download-menu" role="menu" aria-label="Download graph format">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="download-menu-item"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleExportPng();
+                  }}
+                >
+                  <ImageIcon size={14} />
+                  <span>Image (PNG)</span>
+                  <span className="menu-ext">PNG</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="download-menu-item"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleExportSvg();
+                  }}
+                >
+                  <FileCode2 size={14} />
+                  <span>Vector (SVG)</span>
+                  <span className="menu-ext">SVG</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="download-menu-item"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleExportJson();
+                  }}
+                >
+                  <FileJson size={14} />
+                  <span>Graph Data (JSON)</span>
+                  <span className="menu-ext">JSON</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="download-menu-item"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleExportCsv();
+                  }}
+                >
+                  <FileSpreadsheet size={14} />
+                  <span>Table (CSV)</span>
+                  <span className="menu-ext">CSV</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

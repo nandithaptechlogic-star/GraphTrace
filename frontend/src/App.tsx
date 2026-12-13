@@ -812,8 +812,6 @@ export default function App() {
             layoutMode={layoutMode}
             groupMode={groupMode}
             theme={theme}
-            inspectorOpen={inspectorOpen}
-            onToggleInspector={() => setInspectorOpen((prev) => !prev)}
             totalDbNodes={stats?.totalNodes}
             levelLabel={level}
             offset={pageOffset}
