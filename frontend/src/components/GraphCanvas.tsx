@@ -697,13 +697,13 @@ export function GraphCanvas({
               Expand More (+50)
             </button>
           )}
-          {selectedId && canCollapseSelected && onCollapseExpanded && (
+          {canCollapseSelected && onCollapseExpanded && (
             <button
               type="button"
               className="btn-secondary-sm"
               data-testid="collapse-expanded-btn"
               onClick={onCollapseExpanded}
-              title="Collapse expanded neighbors back to previous view"
+              title="Collapse expanded subtree back to previous view"
             >
               <Minimize2 size={14} /> Collapse
             </button>

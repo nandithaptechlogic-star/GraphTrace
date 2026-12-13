@@ -499,4 +499,71 @@ describe('CogniVex App UI & State Regression Suite', () => {
       expect(screen.getByTestId('selected-edge-bar')).toHaveTextContent('CALLS');
     });
   });
+
+  it('collapses expanded subtree back to previous graph even after inspecting a newly expanded neighbor', async () => {
+    const NODE_TIER: GraphNode = {
+      id: 'var:ACCTMGR:TIER-LOW',
+      label: 'TIER-LOW',
+      nodeType: 'Variable',
+      properties: { programId: 'ACCTMGR', systemName: 'LOAN-ORIGINATION' },
+    };
+    const DETAILS_TIER: NodeDetails = {
+      node: NODE_TIER,
+      outgoing: [],
+      incoming: [{ relType: 'DEFINES', relProps: {}, node: NODE_ACCTMGR }],
+      sourceSnippet: { file: 'LOANCOPY.cpy', lines: [{ line: 10, text: '88 TIER-LOW VALUE \'A1\'.' }] },
+    };
+
+    vi.spyOn(api, 'nodeDetails').mockImplementation(async (id: string) => {
+      if (id === NODE_ACCTMGR.id) {
+        return {
+          ...DETAILS_ACCTMGR,
+          outgoing: [{ relType: 'DEFINES', relProps: {}, node: NODE_TIER }],
+        };
+      }
+      if (id === NODE_TIER.id) return DETAILS_TIER;
+      return DETAILS_BATCHSET;
+    });
+    vi.spyOn(api, 'expand').mockResolvedValue({
+      nodes: [NODE_ACCTMGR, NODE_TIER],
+      edges: [
+        { id: 'e-tier', source: NODE_ACCTMGR.id, target: NODE_TIER.id, type: 'DEFINES', properties: {} },
+      ],
+      hasMore: false,
+      nextOffset: null,
+      truncated: false,
+    });
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    fireEvent.change(searchInput, { target: { value: 'ACCTMGR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    await waitFor(() => screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('collapse-expanded-btn')).toBeInTheDocument();
+      expect(
+        screen.getByText((_, el) => el?.tagName === 'SPAN' && /^Showing 3 nodes/i.test(el.textContent ?? '')),
+      ).toBeInTheDocument();
+    });
+
+    // Click neighbor TIER-LOW in inspector
+    await waitFor(() => expect(screen.getByRole('button', { name: /TIER-LOW/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /TIER-LOW/i }));
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'TIER-LOW' })).toBeInTheDocument());
+    expect(screen.getByTestId('collapse-expanded-btn')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('collapse-expanded-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('collapse-expanded-btn')).not.toBeInTheDocument();
+      expect(
+        screen.getByText((_, el) => el?.tagName === 'SPAN' && /^Showing 2 nodes/i.test(el.textContent ?? '')),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'TIER-LOW' })).not.toBeInTheDocument();
+    });
+  });
 });

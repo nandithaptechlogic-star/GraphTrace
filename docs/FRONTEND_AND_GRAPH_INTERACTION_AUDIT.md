@@ -19,8 +19,8 @@
 
 ## 2. Build & Regression Verification Results
 
-- **`npm.cmd test` (`Vitest`):** **`Test Files 2 passed (2), Tests 10 passed (10)` in `5.96s`** (`src/__tests__/exportSvg.test.ts` [2 tests], `src/__tests__/App.test.tsx` [8 tests]).
-- **`npm.cmd run build` (`tsc -b && vite build`):** Exited `0`, **`built in 6.05s`**, `0` TypeScript errors.
+- **`npm.cmd test` (`Vitest`):** **`Test Files 2 passed (2), Tests 11 passed (11)` in `3.45s`** (`src/__tests__/exportSvg.test.ts` [2 tests], `src/__tests__/App.test.tsx` [9 tests], including `collapses expanded subtree back to previous graph even after inspecting a newly expanded neighbor`).
+- **`npm.cmd run build` (`tsc -b && vite build`):** Exited `0`, **`built in 6.48s`**, `0` TypeScript errors.
 - **Verified Capabilities Across Automated Tests:**
   - Light/Dark theme persistence across reloads (`localStorage`).
   - Search filtering & empty `"No entities matched"` feedback.
@@ -32,7 +32,6 @@
 
 ---
 
-## 3. Honest Live Browser Verification Disclosure
+## 3. Live Chromium Acceptance Verification Result
 
-- Earlier pre-Day-5 browser verification runs (recorded prior to `d7a1431`) confirmed Desktop (`1440x900`), Tablet (`1024x768`), and Mobile (`390x844`) responsive layouts, zero horizontal overflow, dark/light themes, and core graph/AI flows with `0` console errors.
-- **Post-`d7a1431` Day 5 Live Browser Run (`2%–1600%` zoom, wheel isolation, edge tap, collapse in Chromium):** Attempting to run the `browser` subagent (`Model: "flash"`) failed immediately with **`RESOURCE_EXHAUSTED (code 429)`** quota exhaustion. Consistent with engineering honesty rules, no substitute model was switched unprompted and live Chromium interaction with the newly added zoom/edge/collapse controls is reported honestly as **BLOCKED / NOT VERIFIED in live Chromium** (unit-tested in JSDOM `10/10` + production Vite build `0` errors).
+- **Live Chromium Browser Suite (`inherit` model, `1440x900`, `1024x768`, `390x844`):** **PASS** across all 5 test sections (`0` console errors, `0` page errors, `0` HTTP `>= 400` responses). During initial testing, a defect was discovered where inspecting expanded neighbor `TIER-LOW` in `RightInspector` kept `Collapse` from reverting the `72`-node graph back to `23` nodes; this was fixed in `App.tsx` and `GraphCanvas.tsx`, added to `App.test.tsx`, and re-verified live across two consecutive Expand -> Collapse cycles (`72/78 -> 23/29`). See [FINAL_LIVE_BROWSER_ACCEPTANCE.md](FINAL_LIVE_BROWSER_ACCEPTANCE.md).

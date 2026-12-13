@@ -24,8 +24,8 @@
 ## 2. Automated Frontend Suite (`Vitest`) & Production Build
 
 - **Command:** `npm.cmd test && npm.cmd run build` (in `frontend/`)
-- **Vitest Result:** **`Test Files 2 passed (2), Tests 10 passed (10)` in `5.96s`** (`src/__tests__/exportSvg.test.ts`: 2 tests, `src/__tests__/App.test.tsx`: 8 tests)
-- **Vite / TypeScript Result:** `tsc -b && vite build` -> **`built in 6.05s`**, `0` TypeScript or bundler errors.
+- **Vitest Result:** **`Test Files 2 passed (2), Tests 11 passed (11)` in `3.45s`** (`src/__tests__/exportSvg.test.ts`: 2 tests, `src/__tests__/App.test.tsx`: 9 tests)
+- **Vite / TypeScript Result:** `tsc -b && vite build` -> **`built in 6.48s`**, `0` TypeScript or bundler errors.
 - **Verified UI Behaviors in Vitest:**
   1. SVG export emits compound `:parent` group containers alongside nodes/edges.
   2. Initial load renders graph nodes; Light/Dark theme persists via `localStorage`.
@@ -49,4 +49,4 @@
 | 15-Question Live AI Matrix + `exist` Fix | `verify_day2_3_4_6.py` + `task-1764` live probe | Fixed `"What systems and applications exist..."` defect (`pipeline.py`); `15/15` queries return accurate grounded/guarded outcomes | **PASS** |
 | HTTP Security & Invalid-Input Probes | `task-1764` + `SSRF` probe | `GET /api/health` -> `200` (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`), invalid level -> `400`, missing node -> `404`, missing impact -> `404`, corrupt ZIP -> `400`, SSRF `169.254.169.254` & `file:///` -> `400`, nonexistent GitHub repo -> `400` | **PASS** |
 | Full Cold-Start & Shutdown Verification | `stop-local.ps1` -> `start-local.ps1` -> verify -> `stop-local.ps1` (`task-1793`) | Direct `.\script.ps1` blocked under Restricted PowerShell policy (documented); `powershell -ExecutionPolicy Bypass -File .\start-local.ps1` booted all 3 services in `54.8s` (`217/452` baseline live), `stop-local.ps1` closed ports `5173`, `8000`, `7687` cleanly | **PASS** |
-| Post-`d7a1431` Live Chromium Browser Subagent Check | `invoke_subagent(TypeName="browser", Model="flash")` | Failed to start with `RESOURCE_EXHAUSTED (code 429)` on `flash` quota | **BLOCKED** |
+| Live Chromium Acceptance Verification | `browser` subagent (`inherit` model) at `http://127.0.0.1:5173/` (`1440x900`, `1024x768`, `390x844`) | `2%–1600%` zoom, wheel/pinch isolation (`scrollY=0`), edge bar + Source/Target nav, Collapse-after-neighbor fix + 2 idempotent cycles, Dark/Light reload persistence, all 6 levels, AI query, Impact, exports, modals; `0` console/page/HTTP>=400 errors (see [FINAL_LIVE_BROWSER_ACCEPTANCE.md](FINAL_LIVE_BROWSER_ACCEPTANCE.md)) | **PASS** |

@@ -75,8 +75,8 @@ export default function App() {
   const [expandState, setExpandState] = useState<{ nodeId: string; hasMore: boolean; nextOffset: number } | null>(null);
   const [expandedNodeIds, setExpandedNodeIds] = useState<Set<string>>(() => new Set());
   const expandSnapshotsRef = useRef<
-    Map<string, { nodes: GraphNode[]; edges: GraphEdge[]; truncated: boolean }>
-  >(new Map());
+    Array<{ nodeId: string; nodes: GraphNode[]; edges: GraphEdge[]; truncated: boolean }>
+  >([]);
   const [neo4jModalOpen, setNeo4jModalOpen] = useState(false);
   const [neo4jInfo, setNeo4jInfo] = useState<Neo4jConnectionInfo | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -168,7 +168,7 @@ export default function App() {
       setImpactData(null);
       setClusterMapActive(false);
       setExpandState(null);
-      expandSnapshotsRef.current.clear();
+      expandSnapshotsRef.current = [];
       setExpandedNodeIds(new Set());
       try {
         const limit = targetLevel === 'variable' ? 80 : 140;
@@ -292,21 +292,33 @@ export default function App() {
     async (nodeId: string, offset = 0) => {
       setGraphError(null);
       setClusterMapActive(false);
-      if (offset === 0 && !expandSnapshotsRef.current.has(nodeId)) {
-        expandSnapshotsRef.current.set(nodeId, {
-          nodes: rawNodes,
-          edges: rawEdges,
-          truncated,
-        });
-      }
+      const snapshotNodes = rawNodes;
+      const snapshotEdges = rawEdges;
+      const snapshotTruncated = truncated;
       try {
         const sub = await api.expand(nodeId, 50, offset);
+        const existingNodeIds = new Set(snapshotNodes.map((n) => n.id));
+        const existingEdgeIds = new Set(snapshotEdges.map((e) => e.id));
+        const addsElements =
+          sub.nodes.some((n) => !existingNodeIds.has(n.id)) ||
+          sub.edges.some((e) => !existingEdgeIds.has(e.id));
+
+        if (offset === 0 && (addsElements || sub.hasMore) && !expandSnapshotsRef.current.some((entry) => entry.nodeId === nodeId)) {
+          expandSnapshotsRef.current.push({
+            nodeId,
+            nodes: snapshotNodes,
+            edges: snapshotEdges,
+            truncated: snapshotTruncated,
+          });
+        }
         mergeSubgraph(sub.nodes, sub.edges);
-        setExpandedNodeIds((prev) => {
-          const next = new Set(prev);
-          next.add(nodeId);
-          return next;
-        });
+        if (addsElements || sub.hasMore || expandSnapshotsRef.current.some((entry) => entry.nodeId === nodeId)) {
+          setExpandedNodeIds((prev) => {
+            const next = new Set(prev);
+            next.add(nodeId);
+            return next;
+          });
+        }
         setExpandState(
           sub.hasMore
             ? { nodeId, hasMore: true, nextOffset: sub.nextOffset ?? offset + 50 }
@@ -323,20 +335,26 @@ export default function App() {
   );
 
   const handleCollapseExpanded = useCallback(() => {
-    if (!selectedId) return;
-    const snap = expandSnapshotsRef.current.get(selectedId);
-    if (!snap) return;
-    setRawNodes(snap.nodes);
-    setRawEdges(snap.edges);
-    setTruncated(snap.truncated);
-    expandSnapshotsRef.current.delete(selectedId);
-    setExpandedNodeIds((prev) => {
-      const next = new Set(prev);
-      next.delete(selectedId);
-      return next;
-    });
+    const stack = expandSnapshotsRef.current;
+    if (stack.length === 0) return;
+    const matchIdx = selectedId ? stack.findIndex((entry) => entry.nodeId === selectedId) : -1;
+    const targetIdx = matchIdx >= 0 ? matchIdx : stack.length - 1;
+    const entry = stack[targetIdx];
+    expandSnapshotsRef.current = stack.slice(0, targetIdx);
+    setRawNodes(entry.nodes);
+    setRawEdges(entry.edges);
+    setTruncated(entry.truncated);
+    setExpandedNodeIds(new Set(expandSnapshotsRef.current.map((e) => e.nodeId)));
     setExpandState(null);
-  }, [selectedId]);
+    if (selectedId && !entry.nodes.some((n) => n.id === selectedId)) {
+      if (entry.nodes.some((n) => n.id === entry.nodeId)) {
+        void handleSelectNode(entry.nodeId);
+      } else {
+        setSelectedId(null);
+        setDetails(null);
+      }
+    }
+  }, [handleSelectNode, selectedId]);
 
   const handleRunSearch = async () => {
     const trimmed = searchQuery.trim();
@@ -373,6 +391,8 @@ export default function App() {
       setRawEdges(res.subgraph.edges);
       setTruncated(Boolean(res.truncated || res.subgraph.truncated));
       setHasMore(false);
+      expandSnapshotsRef.current = [];
+      setExpandedNodeIds(new Set());
       setSelectedId(nodeId);
       if (details?.node.id !== nodeId) {
         void handleSelectNode(nodeId);
@@ -412,6 +432,8 @@ export default function App() {
         setRawEdges(res.subgraph.edges);
         setTruncated(Boolean(res.subgraph.truncated));
         setHasMore(false);
+        expandSnapshotsRef.current = [];
+        setExpandedNodeIds(new Set());
       }
     } catch (err) {
       if (reqId !== aiReqRef.current) return;
@@ -602,7 +624,7 @@ export default function App() {
             activeClusterKey={groupMode === 'system' ? systemFilter : groupMode === 'program' ? programFilter : ''}
             clusterMapActive={clusterMapActive}
             expandHasMore={Boolean(selectedId && expandState?.nodeId === selectedId && expandState.hasMore)}
-            canCollapseSelected={Boolean(selectedId && expandedNodeIds.has(selectedId))}
+            canCollapseSelected={expandedNodeIds.size > 0}
             onPrevPage={() => {
               const step = level === 'variable' ? 80 : 140;
               void loadOverview(level, programFilter, Math.max(0, pageOffset - step), systemFilter);
@@ -656,7 +678,7 @@ export default function App() {
               setServerGroups([]);
               setClusterMapActive(false);
               setExpandState(null);
-              expandSnapshotsRef.current.clear();
+              expandSnapshotsRef.current = [];
               setExpandedNodeIds(new Set());
               setLayoutMode('dagre');
               setActiveNodeTypes(new Set(DEFAULT_NODE_TYPES));
@@ -700,7 +722,11 @@ export default function App() {
           detailsLoading={detailsLoading}
           onNavigateNode={(id) => {
             setInspectorTab('inspect');
-            void handleExpandNode(id);
+            if (rawNodes.some((n) => n.id === id)) {
+              void handleSelectNode(id);
+            } else {
+              void handleExpandNode(id);
+            }
           }}
           onExpandNode={(id) => void handleExpandNode(id)}
           impactDirection={impactDirection}
