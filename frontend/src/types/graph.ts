@@ -35,6 +35,10 @@ export interface SubgraphResponse {
   nodes: GraphNode[];
   edges: GraphEdge[];
   truncated?: boolean;
+  hasMore?: boolean;
+  offset?: number;
+  limit?: number;
+  nextOffset?: number | null;
   level?: string;
   programFilter?: string | null;
 }
@@ -94,9 +98,12 @@ export interface Neo4jConnectionInfo {
 
 export interface IngestFileResult {
   file: string;
+  relativePath?: string;
+  language?: string;
   programId?: string;
   system?: string;
-  status: 'ok' | 'error';
+  origin?: string;
+  status: 'ok' | 'error' | 'skipped';
   validationStatus?: string;
   error?: string;
   counts?: Record<string, number>;
@@ -107,6 +114,13 @@ export interface IngestResponse {
   processed: number;
   succeeded: number;
   failed: number;
+  skippedUnsupportedCount?: number;
+  discoveredFiles?: number;
+  copybooksFound?: number;
+  origin?: string;
+  repoUrl?: string;
+  branch?: string;
+  commit?: string;
   results: IngestFileResult[];
 }
 

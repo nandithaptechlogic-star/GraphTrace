@@ -1,22 +1,25 @@
-"""API endpoints for COBOL source ingestion (file upload and sample corpus)."""
+"""API endpoints for COBOL, SQL DDL, ZIP, folder, and GitHub repository ingestion."""
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import tempfile
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.db.neo4j_client import Neo4jManager
 from app.db.schema import ensure_schema
-from app.ingestion.graph_ingestor import ingest_directory, ingest_parsed_program
-from app.ingestion.parser_service import (
-    ALLOWED_COBOL_EXTENSIONS,
-    COBOL_PROGRAM_EXTENSIONS,
-    CobolValidationError,
-    parse_cobol_program,
+from app.ingestion.graph_ingestor import ingest_directory
+from app.ingestion.parser_service import ALLOWED_UPLOAD_EXTENSIONS
+from app.ingestion.project_ingestor import (
+    ProjectIngestionError,
+    discover_and_ingest_project,
+    ingest_github_repo,
+    ingest_zip_archive,
 )
 
 router = APIRouter(prefix="/api/ingest", tags=["ingestion"])
@@ -35,80 +38,156 @@ def verify_ingest_key(
         raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Key header.")
 
 
+class GitHubIngestRequest(BaseModel):
+    repo_url: str = Field(..., min_length=4, max_length=300)
+    branch: Optional[str] = Field(default=None, max_length=120)
+    access_token: Optional[str] = Field(default=None, max_length=256)
+    system_name: Optional[str] = Field(default=None, max_length=80)
+
+
 @router.post("/samples", dependencies=[Depends(verify_ingest_key)])
 def ingest_bundled_samples(
     system_name: Optional[str] = Form(default=None),
+    include_schemas: bool = Form(default=False),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
     samples_dir = Path(__file__).resolve().parent.parent.parent.parent / "samples"
+    if include_schemas:
+        return discover_and_ingest_project(
+            db=db,
+            root_dir=samples_dir,
+            settings=settings,
+            origin="samples",
+            explicit_system=system_name,
+            exclude_edge_cases=True,
+        )
     return ingest_directory(db, samples_dir, settings=settings, explicit_system=system_name)
 
 
 @router.post("/files", dependencies=[Depends(verify_ingest_key)])
 async def ingest_uploaded_files(
     files: List[UploadFile] = File(...),
+    relative_paths: Optional[List[str]] = Form(default=None),
     system_name: Optional[str] = Form(default=None),
+    origin: str = Form(default="upload"),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
     if not files:
-        raise HTTPException(status_code=400, detail="Upload at least one COBOL file (.cbl, .cob, .cpy).")
+        raise HTTPException(status_code=400, detail="Upload at least one .cbl, .cob, .cpy, .sql, or .ddl file.")
 
     ensure_schema(db)
-    results = []
+    pre_errors = []
     with tempfile.TemporaryDirectory(prefix="cognivex_ingest_") as tmpdir:
-        tmp_path = Path(tmpdir)
-        saved_programs: List[Path] = []
+        tmp_path = Path(tmpdir).resolve()
+        accepted = 0
 
-        for upload in files:
-            safe_name = Path(upload.filename or "").name
-            ext = Path(safe_name).suffix.lower()
-            if ext not in ALLOWED_COBOL_EXTENSIONS:
-                results.append(
+        for idx, upload in enumerate(files):
+            raw_rel = (
+                relative_paths[idx]
+                if relative_paths and idx < len(relative_paths) and relative_paths[idx].strip()
+                else (upload.filename or "unnamed")
+            )
+            norm_rel = raw_rel.replace("\\", "/").lstrip("/")
+            parts = PurePosixPath(norm_rel).parts
+            if ".." in parts or re.match(r"^[A-Za-z]:", norm_rel):
+                pre_errors.append({"file": raw_rel, "status": "error", "error": "Invalid relative path."})
+                continue
+
+            ext = Path(norm_rel).suffix.lower()
+            if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+                pre_errors.append(
                     {
-                        "file": safe_name or "unnamed",
+                        "file": norm_rel,
                         "status": "error",
-                        "error": f"Unsupported file extension '{ext}'. Allowed: .cbl, .cob, .cpy",
+                        "error": f"Unsupported file extension '{ext}'. Allowed: .cbl, .cob, .cpy, .sql, .ddl",
                     }
                 )
                 continue
+
             raw = await upload.read()
             if len(raw) == 0:
-                results.append({"file": safe_name, "status": "error", "error": "Uploaded file is empty."})
+                pre_errors.append({"file": norm_rel, "status": "error", "error": "Uploaded file is empty."})
                 continue
             if len(raw) > settings.cobol_max_file_bytes:
-                results.append(
+                pre_errors.append(
                     {
-                        "file": safe_name,
+                        "file": norm_rel,
                         "status": "error",
                         "error": f"File exceeds max size of {settings.cobol_max_file_bytes} bytes.",
                     }
                 )
                 continue
 
-            dest = tmp_path / safe_name
+            dest = (tmp_path / norm_rel).resolve()
+            if not dest.is_relative_to(tmp_path):
+                pre_errors.append({"file": norm_rel, "status": "error", "error": "Invalid path target."})
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(raw)
-            if ext in COBOL_PROGRAM_EXTENSIONS:
-                saved_programs.append(dest)
+            accepted += 1
 
-        if not saved_programs and not results:
-            raise HTTPException(
-                status_code=400,
-                detail="Only copybooks (.cpy) were uploaded; include at least one .cbl or .cob program.",
-            )
+        if accepted == 0:
+            return {
+                "origin": origin,
+                "processed": len(pre_errors),
+                "succeeded": 0,
+                "failed": len(pre_errors),
+                "results": pre_errors,
+            }
 
-        for prog_path in saved_programs:
-            try:
-                parsed = parse_cobol_program(prog_path, copybook_dir=tmp_path, settings=settings)
-                results.append(ingest_parsed_program(db, parsed, explicit_system=system_name))
-            except CobolValidationError as exc:
-                results.append({"file": prog_path.name, "status": "error", "error": str(exc)})
+        summary = discover_and_ingest_project(
+            db=db,
+            root_dir=tmp_path,
+            settings=settings,
+            origin=origin,
+            explicit_system=system_name,
+        )
+        summary["results"] = pre_errors + summary["results"]
+        summary["processed"] = len(summary["results"])
+        summary["failed"] = sum(1 for r in summary["results"] if r.get("status") == "error")
+        summary["succeeded"] = sum(1 for r in summary["results"] if r.get("status") == "ok")
+        return summary
 
-    succeeded = sum(1 for r in results if r["status"] == "ok")
-    return {
-        "processed": len(results),
-        "succeeded": succeeded,
-        "failed": len(results) - succeeded,
-        "results": results,
-    }
+
+@router.post("/zip", dependencies=[Depends(verify_ingest_key)])
+async def ingest_project_zip(
+    file: UploadFile = File(...),
+    system_name: Optional[str] = Form(default=None),
+    settings: Settings = Depends(get_settings),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    fname = Path(file.filename or "project.zip").name
+    if Path(fname).suffix.lower() != ".zip":
+        raise HTTPException(status_code=400, detail="Upload a .zip archive file.")
+    raw = await file.read()
+    try:
+        return ingest_zip_archive(
+            db=db,
+            zip_bytes=raw,
+            archive_name=fname,
+            settings=settings,
+            explicit_system=system_name,
+        )
+    except ProjectIngestionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/github", dependencies=[Depends(verify_ingest_key)])
+def ingest_github_project(
+    payload: GitHubIngestRequest,
+    settings: Settings = Depends(get_settings),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    try:
+        return ingest_github_repo(
+            db=db,
+            repo_url=payload.repo_url,
+            branch=payload.branch,
+            access_token=payload.access_token,
+            settings=settings,
+            explicit_system=payload.system_name,
+        )
+    except ProjectIngestionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

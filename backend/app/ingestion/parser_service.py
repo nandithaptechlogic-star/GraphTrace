@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -12,6 +13,8 @@ from typing import Any, Dict, List, Optional
 from app.config import Settings
 
 ALLOWED_COBOL_EXTENSIONS = {".cbl", ".cob", ".cpy"}
+ALLOWED_SQL_EXTENSIONS = {".sql", ".ddl"}
+ALLOWED_UPLOAD_EXTENSIONS = ALLOWED_COBOL_EXTENSIONS | ALLOWED_SQL_EXTENSIONS
 COBOL_PROGRAM_EXTENSIONS = {".cbl", ".cob"}
 
 
@@ -56,6 +59,7 @@ def parse_cobol_program(
     source_path: Path,
     copybook_dir: Optional[Path],
     settings: Settings,
+    extra_copybook_dirs: Optional[List[Path]] = None,
 ) -> Dict[str, Any]:
     """Invoke the ProLeap AST exporter JAR and return normalized parse JSON."""
     validate_source_file(source_path, settings.cobol_max_file_bytes)
@@ -79,6 +83,9 @@ def parse_cobol_program(
     ]
     if copybook_dir is not None and copybook_dir.exists():
         cmd.extend(["--copybook-dir", str(copybook_dir)])
+    for extra in extra_copybook_dirs or []:
+        if extra.exists() and extra != copybook_dir:
+            cmd.extend(["--copybook-dir", str(extra)])
 
     try:
         proc = subprocess.run(
@@ -117,6 +124,25 @@ def parse_cobol_program(
             "error": f"Malformed parser JSON output: {stdout[:200]}",
         }
 
-    # Compute stable content hash and rule IDs for idempotent Neo4j ingestion.
+    # Compute stable content hash and extract COPYBOOK references with line numbers.
     parsed["sha256"] = hashlib.sha256(raw_text.encode("utf-8", errors="replace")).hexdigest()[:16]
+    copybooks = []
+    seen_cb = set()
+    for idx, ln in enumerate(raw_text.splitlines(), 1):
+        if len(ln) >= 7 and ln[6] in ("*", "/"):
+            continue
+        m = re.search(r"\bCOPY\s+([A-Za-z0-9\-_]+)", ln, flags=re.IGNORECASE)
+        if m:
+            cb_name = m.group(1).upper()
+            if cb_name not in seen_cb:
+                seen_cb.add(cb_name)
+                copybooks.append(
+                    {
+                        "id": f"copybook:{cb_name}",
+                        "name": cb_name,
+                        "sourceFile": f"{cb_name}.cpy",
+                        "startLine": idx,
+                    }
+                )
+    parsed["copybooks"] = copybooks
     return parsed

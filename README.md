@@ -3,11 +3,11 @@
 CogniVex parses COBOL source programs and copybooks into a live Neo4j knowledge graph and provides an interactive visual explorer with progressive abstraction, upstream/downstream change-impact analysis, and grounded natural-language Q&A without requiring Cypher expertise.
 
 ## Main Features
-- **COBOL AST Ingestion:** Uses ProLeap COBOL Parser (`v2.4.0`, ANTLR4) to extract programs, sections, paragraphs, variables, copybook structures, file I/O, `CALL`/`PERFORM` edges, and conditional business rules with source file and line provenance.
-- **Interactive Graph Explorer:** React + TypeScript + Cytoscape.js canvas with Dagre/COSE/Concentric layouts, search, type filters, lazy neighborhood expansion, and source evidence viewer.
+- **Multi-Source & COBOL/SQL Ingestion:** Uses ProLeap COBOL Parser (`v2.4.0`, ANTLR4) plus a structured SQL DDL parser (`BANKING_SCHEMA.sql`, `Table`, `Column`, `REFERENCES` FKs, `View`, `StoredProcedure`, `EXEC SQL` linking) across 5 input methods: Bundled Samples, Custom Files, Local Folder (`webkitdirectory`), ZIP Archive, and HTTPS GitHub URL.
+- **Interactive Graph Explorer & Themes:** React + TypeScript + Cytoscape.js canvas with Dagre/COSE/Concentric layouts, persistent Light & Dark themes, paginated subgraphs (`offset`/`hasMore`), search, type filters, lazy neighborhood expansion, source evidence viewer, and live JSON/CSV/PNG/SVG graph export.
 - **Progressive Abstraction:** Drill down across 6 levels (`Enterprise` → `System` → `Program` → `Section` → `Paragraph` → `Variable`).
 - **Visual Impact Analysis:** Directional upstream and downstream traversal with direct (1-hop) vs. indirect (multi-hop) grouping, multiple paths, depth bounds, and safe cycle termination.
-- **Grounded AI Exploration:** Provider-independent AI layer (local Ollama or hosted Gemini / OpenAI-compatible APIs) backed strictly by approved, parameterized, read-only Cypher query templates.
+- **Grounded AI Exploration:** Provider-independent AI layer (local Ollama or hosted Gemini / OpenAI-compatible APIs) backed strictly by 10 approved, parameterized, read-only Cypher query templates.
 
 ## Technology Stack
 - **Frontend:** React 18, TypeScript, Vite, Cytoscape.js

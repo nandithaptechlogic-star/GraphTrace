@@ -42,12 +42,13 @@ def graph_connection(
 def graph_overview(
     level: str = Query(default="system"),
     limit: int = Query(default=120, ge=10, le=500),
+    offset: int = Query(default=0, ge=0, le=50000),
     program_id: Optional[str] = Query(default=None),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
     try:
-        return get_overview_subgraph(db, settings, level=level, limit=limit, program_id=program_id)
+        return get_overview_subgraph(db, settings, level=level, limit=limit, offset=offset, program_id=program_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -57,21 +58,23 @@ def graph_search(
     q: str = Query(..., min_length=1, max_length=120),
     node_types: Optional[List[str]] = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
-    return {"query": q, "results": search_entities(db, settings, query=q, node_types=node_types, limit=limit)}
+    return {"query": q, "results": search_entities(db, settings, query=q, node_types=node_types, limit=limit, offset=offset)}
 
 
 @router.get("/expand/{node_id:path}")
 def graph_expand(
     node_id: str,
     limit: int = Query(default=50, ge=5, le=200),
+    offset: int = Query(default=0, ge=0, le=10000),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
     try:
-        return expand_node_neighborhood(db, settings, node_id=node_id, limit=limit)
+        return expand_node_neighborhood(db, settings, node_id=node_id, limit=limit, offset=offset)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Database, Sparkles, UploadCloud } from 'lucide-react';
+import { Database, Moon, Sparkles, Sun, UploadCloud } from 'lucide-react';
 import { api } from './api/client';
-import { GraphCanvas, type GroupMode, type LayoutMode } from './components/GraphCanvas';
+import { GraphCanvas, type GroupMode, type LayoutMode, type ThemeMode } from './components/GraphCanvas';
 import { IngestModal } from './components/IngestModal';
 import { Neo4jStatusModal } from './components/Neo4jStatusModal';
 import { RightInspector, type InspectorTab } from './components/RightInspector';
@@ -21,17 +21,28 @@ import type {
 const DEFAULT_NODE_TYPES = [
   'Enterprise',
   'System',
+  'Application',
   'Program',
   'Section',
   'Paragraph',
+  'Function',
+  'Class',
+  'Module',
+  'Copybook',
   'File',
+  'Table',
+  'Column',
+  'View',
+  'StoredProcedure',
   'BusinessRule',
+  'Rule',
   'Variable',
 ];
 
 const DEFAULT_REL_TYPES = [
   'HAS_SYSTEM',
   'CONTAINS_PROGRAM',
+  'CONTAINS',
   'DEFINES',
   'CHILD_OF',
   'CALLS',
@@ -40,6 +51,10 @@ const DEFAULT_REL_TYPES = [
   'WRITES',
   'USES',
   'APPLIES',
+  'INCLUDES',
+  'REFERENCES',
+  'HAS_COLUMN',
+  'IMPORTS',
 ];
 
 export default function App() {
@@ -52,10 +67,26 @@ export default function App() {
   const [groupMode, setGroupMode] = useState<GroupMode>('none');
   const [neo4jModalOpen, setNeo4jModalOpen] = useState(false);
   const [neo4jInfo, setNeo4jInfo] = useState<Neo4jConnectionInfo | null>(null);
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const attr = document.documentElement.dataset.theme;
+    return attr === 'dark' ? 'dark' : 'light';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    try {
+      localStorage.setItem('cognivex-theme', theme);
+    } catch {
+      // Ignore storage failures in restricted browser environments
+    }
+  }, [theme]);
 
   const [rawNodes, setRawNodes] = useState<GraphNode[]>([]);
   const [rawEdges, setRawEdges] = useState<GraphEdge[]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [pageOffset, setPageOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [graphLoading, setGraphLoading] = useState(false);
   const [graphError, setGraphError] = useState<string | null>(null);
 
@@ -68,6 +99,7 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<GraphNode[]>([]);
+  const [searchStatus, setSearchStatus] = useState<'idle' | 'empty' | 'no_match' | 'results'>('idle');
 
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('inspect');
   const [ingestOpen, setIngestOpen] = useState(false);
@@ -104,15 +136,18 @@ export default function App() {
   }, []);
 
   const loadOverview = useCallback(
-    async (targetLevel: AbstractionLevel, prog: string) => {
+    async (targetLevel: AbstractionLevel, prog: string, offset = 0) => {
       setGraphLoading(true);
       setGraphError(null);
       setImpactData(null);
       try {
-        const res = await api.overview(targetLevel, 140, prog || undefined);
+        const limit = targetLevel === 'variable' ? 80 : 140;
+        const res = await api.overview(targetLevel, limit, prog || undefined, offset);
         setRawNodes(res.nodes);
         setRawEdges(res.edges);
         setTruncated(Boolean(res.truncated));
+        setPageOffset(res.offset ?? offset);
+        setHasMore(Boolean(res.hasMore));
       } catch (err) {
         setGraphError(err instanceof Error ? err.message : 'Failed to load graph');
       } finally {
@@ -171,13 +206,17 @@ export default function App() {
   );
 
   const handleRunSearch = async () => {
-    if (!searchQuery.trim()) {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
       setSearchResults([]);
+      setSearchStatus('empty');
       return;
     }
+    setGraphError(null);
     try {
-      const res = await api.search(searchQuery.trim());
+      const res = await api.search(trimmed);
       setSearchResults(res.results);
+      setSearchStatus(res.results.length > 0 ? 'results' : 'no_match');
     } catch (err) {
       setGraphError(err instanceof Error ? err.message : 'Search failed');
     }
@@ -329,6 +368,16 @@ export default function App() {
         <div className="topbar-actions">
           <button
             type="button"
+            className="icon-btn"
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          >
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
+          <button
+            type="button"
             className={`status-pill ${health?.neo4j.connected ? 'ok' : 'bad'}`}
             style={{ cursor: 'pointer' }}
             onClick={() => void openNeo4jModal()}
@@ -338,7 +387,7 @@ export default function App() {
             {health?.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
           </button>
           <button type="button" className="btn-secondary-sm" onClick={() => setIngestOpen(true)}>
-            <UploadCloud size={14} /> Ingest COBOL
+            <UploadCloud size={14} /> Ingest Project
           </button>
         </div>
       </header>
@@ -357,9 +406,13 @@ export default function App() {
           onProgramFilterChange={setProgramFilter}
           availablePrograms={availablePrograms}
           searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
+          onSearchQueryChange={(q) => {
+            setSearchQuery(q);
+            if (!q.trim()) setSearchStatus('idle');
+          }}
           onRunSearch={() => void handleRunSearch()}
           searchResults={searchResults}
+          searchStatus={searchStatus}
           onPickSearchResult={(n) => void handlePickSearchResult(n)}
           activeNodeTypes={activeNodeTypes}
           onToggleNodeType={toggleNodeType}
@@ -378,6 +431,19 @@ export default function App() {
             highlightedIds={aiHighlightedIds}
             layoutMode={layoutMode}
             groupMode={groupMode}
+            theme={theme}
+            totalDbNodes={stats?.totalNodes}
+            levelLabel={level}
+            offset={pageOffset}
+            hasMore={hasMore}
+            onPrevPage={() => {
+              const step = level === 'variable' ? 80 : 140;
+              void loadOverview(level, programFilter, Math.max(0, pageOffset - step));
+            }}
+            onNextPage={() => {
+              const step = level === 'variable' ? 80 : 140;
+              void loadOverview(level, programFilter, pageOffset + step);
+            }}
             onLayoutChange={setLayoutMode}
             onGroupChange={setGroupMode}
             onSelectNode={(id) => {
@@ -388,7 +454,18 @@ export default function App() {
             onResetView={() => {
               setImpactData(null);
               setAiResponse(null);
-              void loadOverview(level, programFilter);
+              setSelectedId(null);
+              setDetails(null);
+              setSearchQuery('');
+              setSearchResults([]);
+              setSearchStatus('idle');
+              setProgramFilter('');
+              setGroupMode('none');
+              setLayoutMode('dagre');
+              setActiveNodeTypes(new Set(DEFAULT_NODE_TYPES));
+              setActiveRelTypes(new Set(DEFAULT_REL_TYPES));
+              setLevel('system');
+              void loadOverview('system', '');
             }}
             truncated={truncated}
           />

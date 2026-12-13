@@ -1,0 +1,299 @@
+"""Unified project ingestion for GitHub repositories, ZIP archives, and folder trees."""
+
+from __future__ import annotations
+
+import io
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tempfile
+from typing import Any, Dict, List, Optional
+import zipfile
+
+from app.config import Settings
+from app.db.neo4j_client import Neo4jManager
+from app.db.schema import ensure_schema
+from app.ingestion.graph_ingestor import ingest_parsed_program
+from app.ingestion.parser_service import (
+    ALLOWED_SQL_EXTENSIONS,
+    COBOL_PROGRAM_EXTENSIONS,
+    CobolValidationError,
+    parse_cobol_program,
+)
+from app.ingestion.sql_ingestor import ingest_parsed_sql
+from app.ingestion.sql_parser import parse_sql_ddl_file
+
+IGNORED_DIRS = {
+    ".git", "node_modules", "dist", "build", "target", "__pycache__",
+    ".venv", "venv", ".idea", ".vscode", ".next", "coverage",
+}
+
+MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
+MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+MAX_PROJECT_FILES = 1000
+
+GITHUB_URL_RE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+?)(?:\.git)?/?$"
+)
+
+
+class ProjectIngestionError(ValueError):
+    """Raised when a GitHub URL, ZIP archive, or project input fails safety validation."""
+
+
+def _sanitize_token_text(text: str, token: Optional[str]) -> str:
+    if not token:
+        return text
+    return text.replace(token, "***")
+
+
+def discover_and_ingest_project(
+    db: Neo4jManager,
+    root_dir: Path,
+    settings: Settings,
+    origin: str,
+    repo_url: Optional[str] = None,
+    branch: Optional[str] = None,
+    commit: Optional[str] = None,
+    explicit_system: Optional[str] = None,
+    exclude_edge_cases: bool = False,
+) -> Dict[str, Any]:
+    """Discover supported COBOL and SQL DDL artifacts recursively and ingest them into Neo4j."""
+    ensure_schema(db)
+
+    all_files: List[Path] = []
+    for p in sorted(root_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        rel_parts = p.relative_to(root_dir).parts
+        if any(part in IGNORED_DIRS for part in rel_parts):
+            continue
+        if exclude_edge_cases and "edge_cases" in rel_parts:
+            continue
+        all_files.append(p)
+        if len(all_files) > MAX_PROJECT_FILES:
+            raise ProjectIngestionError(
+                f"Project exceeds maximum discoverable file limit ({MAX_PROJECT_FILES})."
+            )
+
+    copybook_dirs = sorted({p.parent for p in all_files if p.suffix.lower() == ".cpy"})
+    primary_cb_dir = copybook_dirs[0] if copybook_dirs else root_dir
+    extra_cb_dirs = copybook_dirs[1:] if len(copybook_dirs) > 1 else []
+
+    project_meta = {
+        "origin": origin,
+        "repoUrl": repo_url,
+        "branch": branch,
+        "commit": commit,
+    }
+
+    results: List[Dict[str, Any]] = []
+    skipped_unsupported: List[str] = []
+    copybooks_found: List[str] = []
+
+    for fpath in all_files:
+        rel_path = str(fpath.relative_to(root_dir)).replace("\\", "/")
+        ext = fpath.suffix.lower()
+
+        if ext == ".cpy":
+            copybooks_found.append(rel_path)
+            continue
+
+        if ext in COBOL_PROGRAM_EXTENSIONS:
+            try:
+                parsed = parse_cobol_program(
+                    fpath,
+                    copybook_dir=primary_cb_dir,
+                    settings=settings,
+                    extra_copybook_dirs=extra_cb_dirs,
+                )
+                parsed["relativePath"] = rel_path
+                res = ingest_parsed_program(
+                    db,
+                    parsed,
+                    explicit_system=explicit_system,
+                    project_meta=project_meta,
+                )
+                res["language"] = "COBOL"
+                res["relativePath"] = rel_path
+                results.append(res)
+            except CobolValidationError as exc:
+                results.append(
+                    {
+                        "file": rel_path,
+                        "relativePath": rel_path,
+                        "language": "COBOL",
+                        "status": "error",
+                        "error": str(exc),
+                    }
+                )
+        elif ext in ALLOWED_SQL_EXTENSIONS:
+            parsed_sql = parse_sql_ddl_file(fpath, relative_path=rel_path)
+            res = ingest_parsed_sql(
+                db,
+                parsed_sql,
+                explicit_system=explicit_system,
+                project_meta=project_meta,
+            )
+            res["relativePath"] = rel_path
+            results.append(res)
+        else:
+            if len(skipped_unsupported) < 50:
+                skipped_unsupported.append(rel_path)
+
+    succeeded = sum(1 for r in results if r.get("status") == "ok")
+    failed = sum(1 for r in results if r.get("status") == "error")
+    return {
+        "origin": origin,
+        "repoUrl": repo_url,
+        "branch": branch,
+        "commit": commit,
+        "discoveredFiles": len(all_files),
+        "copybooksFound": copybooks_found,
+        "skippedUnsupportedCount": len(skipped_unsupported),
+        "skippedUnsupportedSample": skipped_unsupported[:15],
+        "processed": len(results),
+        "succeeded": succeeded,
+        "failed": failed,
+        "results": results,
+    }
+
+
+def ingest_zip_archive(
+    db: Neo4jManager,
+    zip_bytes: bytes,
+    archive_name: str,
+    settings: Settings,
+    explicit_system: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Safely extract a project ZIP archive with ZIP-slip and bomb protection."""
+    if not zip_bytes:
+        raise ProjectIngestionError("Uploaded ZIP archive is empty.")
+    if len(zip_bytes) > MAX_ARCHIVE_BYTES:
+        raise ProjectIngestionError(f"ZIP archive exceeds {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB limit.")
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ProjectIngestionError(f"Corrupt or invalid ZIP archive '{archive_name}': {exc}") from exc
+
+    with zf, tempfile.TemporaryDirectory(prefix="cognivex_zip_") as tmpdir:
+        extract_root = Path(tmpdir).resolve()
+        infos = zf.infolist()
+        if len(infos) > MAX_PROJECT_FILES:
+            raise ProjectIngestionError(f"ZIP contains {len(infos)} entries (limit {MAX_PROJECT_FILES}).")
+
+        total_uncompressed = 0
+        for info in infos:
+            if info.is_dir():
+                continue
+            # Reject symlinks (external_attr Unix mode 0120000)
+            if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                raise ProjectIngestionError(f"Unsafe symlink entry rejected in ZIP: {info.filename}")
+
+            total_uncompressed += info.file_size
+            if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
+                raise ProjectIngestionError(
+                    f"Extracted ZIP size exceeds {MAX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB safety limit."
+                )
+
+            norm_name = info.filename.replace("\\", "/")
+            posix_parts = PurePosixPath(norm_name).parts
+            if norm_name.startswith("/") or ".." in posix_parts or re.match(r"^[A-Za-z]:", norm_name):
+                raise ProjectIngestionError(f"ZIP-slip path traversal rejected: {info.filename}")
+
+            dest = (extract_root / norm_name).resolve()
+            if not dest.is_relative_to(extract_root):
+                raise ProjectIngestionError(f"ZIP-slip target outside sandbox rejected: {info.filename}")
+
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, open(dest, "wb") as out:
+                out.write(src.read())
+
+        return discover_and_ingest_project(
+            db=db,
+            root_dir=extract_root,
+            settings=settings,
+            origin="zip",
+            repo_url=archive_name,
+            explicit_system=explicit_system,
+        )
+
+
+def ingest_github_repo(
+    db: Neo4jManager,
+    repo_url: str,
+    branch: Optional[str],
+    access_token: Optional[str],
+    settings: Settings,
+    explicit_system: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Shallow-clone a public or token-authorized private GitHub repository and ingest it."""
+    cleaned_url = (repo_url or "").strip()
+    m = GITHUB_URL_RE.match(cleaned_url)
+    if not m:
+        raise ProjectIngestionError(
+            "Invalid GitHub URL. Use HTTPS format: https://github.com/<owner>/<repository>"
+        )
+
+    owner, repo = m.group(1), m.group(2)
+    canonical_url = f"https://github.com/{owner}/{repo}.git"
+    safe_branch = (branch or "").strip() or None
+    if safe_branch and not re.match(r"^[A-Za-z0-9._/\-]{1,120}$", safe_branch):
+        raise ProjectIngestionError("Invalid branch or tag name.")
+
+    token = (access_token or "").strip() or None
+    clone_url = (
+        f"https://x-access-token:{token}@github.com/{owner}/{repo}.git"
+        if token
+        else canonical_url
+    )
+
+    with tempfile.TemporaryDirectory(prefix="cognivex_gh_") as tmpdir:
+        repo_dir = Path(tmpdir) / repo
+        cmd = ["git", "clone", "--depth", "1"]
+        if safe_branch:
+            cmd.extend(["--branch", safe_branch])
+        cmd.extend([clone_url, str(repo_dir)])
+
+        env = os.environ.copy()
+        env["GIT_TERMINAL_PROMPT"] = "0"
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
+        except subprocess.TimeoutExpired as exc:
+            raise ProjectIngestionError("GitHub clone timed out after 60 seconds.") from exc
+        except OSError as exc:
+            raise ProjectIngestionError(f"Git executable unavailable: {exc}") from exc
+
+        if proc.returncode != 0:
+            err_msg = _sanitize_token_text((proc.stderr or proc.stdout or "Clone failed").strip(), token)
+            raise ProjectIngestionError(f"Failed to clone GitHub repository: {err_msg}")
+
+        # Capture actual resolved branch and commit SHA for provenance
+        br_proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        sha_proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        resolved_branch = br_proc.stdout.strip() if br_proc.returncode == 0 else safe_branch
+        resolved_commit = sha_proc.stdout.strip() if sha_proc.returncode == 0 else None
+
+        return discover_and_ingest_project(
+            db=db,
+            root_dir=repo_dir,
+            settings=settings,
+            origin="github",
+            repo_url=f"https://github.com/{owner}/{repo}",
+            branch=resolved_branch,
+            commit=resolved_commit,
+            explicit_system=explicit_system,
+        )

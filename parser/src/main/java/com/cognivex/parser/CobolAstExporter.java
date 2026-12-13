@@ -66,7 +66,7 @@ public class CobolAstExporter {
 
     public static void main(String[] args) throws Exception {
         String filePath = null;
-        String copybookDir = null;
+        List<String> copybookDirs = new ArrayList<>();
         CobolSourceFormatEnum format = CobolSourceFormatEnum.FIXED;
 
         for (int i = 0; i < args.length; i++) {
@@ -75,13 +75,13 @@ public class CobolAstExporter {
                     if (i + 1 < args.length) filePath = args[++i];
                 }
                 case "--copybook-dir" -> {
-                    if (i + 1 < args.length) copybookDir = args[++i];
+                    if (i + 1 < args.length) copybookDirs.add(args[++i]);
                 }
                 case "--format" -> {
                     if (i + 1 < args.length) format = CobolSourceFormatEnum.valueOf(args[++i].toUpperCase());
                 }
                 default -> {
-                    // Ignore unknown flags gracefully or fail if positional
+                    // Ignore unknown flags gracefully
                 }
             }
         }
@@ -107,10 +107,12 @@ public class CobolAstExporter {
             if (inputFile.getParentFile() != null) {
                 copyDirs.add(inputFile.getParentFile());
             }
-            if (copybookDir != null && !copybookDir.isBlank()) {
-                File cbDir = new File(copybookDir);
-                if (cbDir.exists() && cbDir.isDirectory()) {
-                    copyDirs.add(cbDir);
+            for (String dirArg : copybookDirs) {
+                if (dirArg != null && !dirArg.isBlank()) {
+                    File cbDir = new File(dirArg);
+                    if (cbDir.exists() && cbDir.isDirectory() && !copyDirs.contains(cbDir)) {
+                        copyDirs.add(cbDir);
+                    }
                 }
             }
             params.setCopyBookDirectories(copyDirs);
@@ -500,6 +502,9 @@ public class CobolAstExporter {
             u.put("section", sectionName);
             u.put("paragraph", paraName);
             u.put("reason", "Embedded EXEC dialect block is flagged for manual review rather than full AST decomposition.");
+            if (stmt instanceof ExecSqlStatement && stmt.getCtx() != null) {
+                u.put("rawText", cleanText(stmt.getCtx().getText()));
+            }
             attachLines(u, stmt.getCtx(), unitLines);
             unsupported.add(u);
         }

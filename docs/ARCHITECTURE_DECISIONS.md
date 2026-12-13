@@ -1,0 +1,12 @@
+# CogniVex — Architecture Decisions
+
+| Decision | Selected Technology | Alternatives Considered | Technical Rationale |
+|---|---|---|---|
+| **Frontend Framework** | React 18 + TypeScript + Vite | Vue 3, Vanilla JS | Strong typing across API/graph models, mature ecosystem, predictable Vite HMR and optimized production bundles. |
+| **Graph Visualization** | Cytoscape.js + `cytoscape-dagre` | Sigma.js (WebGL), D3.js force graph, AntV G6 | Built-in compound nodes (`Group by System` / `Group by Program`), declarative theme stylesheets, native PNG export, and strong interactive selection/edge labeling for paginated subgraphs (10–200 nodes). |
+| **Backend API** | Python 3.14 + FastAPI + Pydantic v2 | Node.js Express / Fastify | Clean schema validation, async AI provider orchestration, straightforward subprocess management for Java CLI + `git`, and first-party `neo4j` Bolt driver. |
+| **Knowledge Graph DB** | Neo4j 5.26 Community (local) / AuraDB (cloud) | NetworkX in-memory, PostgreSQL adjacency tables, Memgraph | Official PS-1 requirement specifies Neo4j; provides native constraints, indexed lookups, transactional `UNWIND` batching, and `READ_ACCESS` session enforcement. |
+| **COBOL Parser** | ProLeap COBOL Parser `v2.4.0` (Java 21 CLI) | Custom Python regex, GnuCOBOL (`cobc`) | Genuine ANTLR4 COBOL-85 grammar with copybook preprocessor and exact source line coordinates. Regex breaks on fixed-column/copybook semantics; unsupported blocks are logged honestly. |
+| **SQL DDL Parser** | Dedicated deterministic SQL DDL parser (`sql_parser.py`) + `EXEC SQL` AST hook | Requiring live JDBC/ODBC connections | Analyses `.sql`/`.ddl` exports safely offline with `declared_ddl` vs `cobol_exec_sql` relationship provenance and zero credential requirements. |
+| **AI Exploration Architecture** | Provider-independent interface (`Ollama` local / `Gemini` & `OpenAI` hosted) + 10 approved Cypher templates | LLM-generated Cypher, RAG over raw text chunks alone | Prevents Cypher injection and entity hallucination by resolving entities first, executing read-only parameterized templates, and preserving core UX when AI is offline via deterministic fallback. |
+| **Scale Strategy** | Batched `UNWIND` `MERGE`, payload slimming, server-side `SKIP/LIMIT + 1`, `ONE_HOP_EDGE_LIMIT=500`, 20s TTL cache | Unbounded full-graph loading (`MATCH (n)-[r]->(m)`) | Keeps overview API responses fixed near ~62 KB even when Neo4j holds 10,000+ nodes, and switches large views automatically from Dagre to Concentric layout. |

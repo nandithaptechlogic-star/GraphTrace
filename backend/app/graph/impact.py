@@ -9,7 +9,11 @@ from app.config import Settings
 from app.db.neo4j_client import Neo4jManager
 from app.graph.queries import _serialize_node
 
-IMPACT_REL_TYPES = ["CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES", "DEFINES", "CHILD_OF"]
+IMPACT_REL_TYPES = [
+    "CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES",
+    "DEFINES", "CHILD_OF", "INCLUDES", "REFERENCES", "HAS_COLUMN", "IMPORTS",
+]
+ONE_HOP_EDGE_LIMIT = 500
 
 STATIC_DISCLAIMER = (
     "Static dependency analysis reflects structural relationships extracted from COBOL source code. "
@@ -21,25 +25,27 @@ def _fetch_one_hop(
     db: Neo4jManager,
     frontier_ids: List[str],
     direction: Literal["upstream", "downstream"],
-) -> List[Dict[str, Any]]:
+) -> Tuple[List[Dict[str, Any]], bool]:
     """Fetch bounded 1-hop neighbors using an approved parameterized read-only Cypher query."""
     if not frontier_ids:
-        return []
+        return [], False
     if direction == "upstream":
         cypher = """
         MATCH (nbr)-[r]->(cur)
         WHERE (cur.id IN $ids OR elementId(cur) IN $ids) AND type(r) IN $rels
         RETURN coalesce(cur.id, elementId(cur)) AS curId, type(r) AS relType, properties(r) AS relProps, nbr AS neighbor
-        LIMIT 300
+        LIMIT $row_limit
         """
     else:
         cypher = """
         MATCH (cur)-[r]->(nbr)
         WHERE (cur.id IN $ids OR elementId(cur) IN $ids) AND type(r) IN $rels
         RETURN coalesce(cur.id, elementId(cur)) AS curId, type(r) AS relType, properties(r) AS relProps, nbr AS neighbor
-        LIMIT 300
+        LIMIT $row_limit
         """
-    return db.run_read(cypher, {"ids": frontier_ids, "rels": IMPACT_REL_TYPES})
+    rows = db.run_read(cypher, {"ids": frontier_ids, "rels": IMPACT_REL_TYPES, "row_limit": ONE_HOP_EDGE_LIMIT + 1})
+    truncated = len(rows) > ONE_HOP_EDGE_LIMIT
+    return rows[:ONE_HOP_EDGE_LIMIT], truncated
 
 
 def _traverse_direction(
@@ -77,7 +83,9 @@ def _traverse_direction(
             break
 
         frontier_ids = list({item[0] for item in level_frontier})
-        rows = _fetch_one_hop(db, frontier_ids, direction)
+        rows, hop_truncated = _fetch_one_hop(db, frontier_ids, direction)
+        if hop_truncated:
+            truncated = True
 
         adj: Dict[str, List[Dict[str, Any]]] = {}
         for row in rows:

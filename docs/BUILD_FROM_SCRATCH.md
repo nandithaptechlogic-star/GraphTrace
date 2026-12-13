@@ -108,12 +108,14 @@ mkdir samples\edge_cases, docs, infra, .local-services
   *(In production on Neo4j Aura/Enterprise, set `NEO4J_READ_USER` to a dedicated read-only user.)*
 - **Important files:**
   - `backend/app/db/neo4j_client.py` — separates `read_session()` (`neo4j.READ_ACCESS`) from `write_session()`.
-  - `backend/app/db/schema.py` — creates uniqueness constraints and property indexes on all 8 node labels.
-  - `backend/app/ingestion/parser_service.py` — validates extensions/sizes, detects `FIXED` vs `TANDEM`, calls the Java JAR.
-  - `backend/app/ingestion/graph_ingestor.py` — runs idempotent `MERGE` ingestion preserving provenance.
-  - `backend/app/graph/queries.py` — approved, bounded Cypher templates for all 6 abstraction levels.
-  - `backend/app/graph/impact.py` — BFS upstream/downstream impact traversal with cycle detection.
-  - `backend/app/ai/providers.py` & `pipeline.py` — Ollama/OpenAI/Gemini adapters + 9-step grounded query pipeline.
+  - `backend/app/db/schema.py` — creates uniqueness constraints and property indexes across all 13 node labels (including `Copybook`, `Table`, `Column`, `View`, `StoredProcedure`).
+  - `backend/app/ingestion/parser_service.py` — validates extensions/sizes, detects `FIXED` vs `TANDEM`, extracts `COPY` includes, calls the Java JAR with multi-dir `--copybook-dir`.
+  - `backend/app/ingestion/sql_parser.py` & `sql_ingestor.py` — parses SQL DDL schemas (`CREATE TABLE`, PK/FK, `INDEX`, `VIEW`, `PROCEDURE`) and COBOL `EXEC SQL` table references into Neo4j via batched `UNWIND`.
+  - `backend/app/ingestion/project_ingestor.py` — unified pipeline for bundled samples, file/folder uploads, safe ZIP extraction (ZIP-slip/symlink/size guards), and shallow HTTPS GitHub cloning with secret masking.
+  - `backend/app/ingestion/graph_ingestor.py` — runs transactional batched `UNWIND`/`MERGE` ingestion preserving provenance.
+  - `backend/app/graph/queries.py` — approved, paginated, slimmed Cypher templates (`offset`/`limit`/`hasMore`, 20s TTL cache) for all 6 abstraction levels.
+  - `backend/app/graph/impact.py` — BFS upstream/downstream impact traversal (`ONE_HOP_EDGE_LIMIT = 500`) with cycle detection.
+  - `backend/app/ai/providers.py` & `pipeline.py` — Ollama/OpenAI/Gemini adapters + 9-step grounded query pipeline (10 approved read-only templates).
   - `backend/app/security.py` — per-IP rate limiting and HTTP security headers.
 - **Run backend & tests:**
   ```powershell
@@ -127,7 +129,7 @@ mkdir samples\edge_cases, docs, infra, .local-services
 
 ## 6. Module 3 — Frontend Graph Explorer (`frontend/`)
 
-- **What it does:** Renders the interactive Cytoscape.js knowledge graph, abstraction stepper, entity/edge filters, provenance inspector, visual impact highlighter, COBOL upload modal, and AI insights panel.
+- **What it does:** Renders the interactive Cytoscape.js knowledge graph, 6-level abstraction stepper, relationship/type filters, Light & Dark themes (`localStorage` persisted), provenance inspector, visual impact highlighter, 5-tab project ingestion modal (`Samples`, `Files / SQL`, `Local Folder`, `ZIP Archive`, `GitHub URL`), Graph Export (`JSON`, `CSV`, `PNG`, `SVG`), and AI insights panel.
 - **Selected vs. Alternatives:** Selected React + TypeScript + Cytoscape.js over D3 (more boilerplate for interactive graph state/compound nodes) and Sigma.js (weaker declarative edge/label ergonomics for subgraphs).
 - **Install & Run:**
   ```powershell

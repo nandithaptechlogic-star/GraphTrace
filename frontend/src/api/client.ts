@@ -13,6 +13,27 @@ import type {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
 
+function formatApiErrorDetail(data: unknown, status: number): string {
+  const rec = data as { detail?: unknown; error?: string } | null;
+  const detail = rec?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object' && 'msg' in item) {
+          const obj = item as { loc?: unknown[]; msg?: unknown };
+          const field = Array.isArray(obj.loc) ? String(obj.loc[obj.loc.length - 1] ?? '') : '';
+          return field ? `${field}: ${String(obj.msg)}` : String(obj.msg);
+        }
+        return JSON.stringify(item);
+      })
+      .join('; ');
+  }
+  if (rec?.error && typeof rec.error === 'string') return rec.error;
+  return `Request failed with status ${status}`;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit, timeoutMs = 30000): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -29,11 +50,7 @@ async function requestJson<T>(path: string, init?: RequestInit, timeoutMs = 3000
       data = { detail: text || `HTTP ${res.status}` };
     }
     if (!res.ok) {
-      const msg =
-        (data as { detail?: string; error?: string } | null)?.detail ||
-        (data as { error?: string } | null)?.error ||
-        `Request failed with status ${res.status}`;
-      throw new Error(msg);
+      throw new Error(formatApiErrorDetail(data, res.status));
     }
     return data as T;
   } catch (err) {
@@ -50,8 +67,8 @@ export const api = {
   health: () => requestJson<HealthResponse>('/api/health', undefined, 8000),
   connection: () => requestJson<Neo4jConnectionInfo>('/api/graph/connection', undefined, 8000),
   stats: () => requestJson<GraphStats>('/api/graph/stats'),
-  overview: (level: AbstractionLevel, limit = 140, programId?: string | null) => {
-    const params = new URLSearchParams({ level, limit: String(limit) });
+  overview: (level: AbstractionLevel, limit = 140, programId?: string | null, offset = 0) => {
+    const params = new URLSearchParams({ level, limit: String(limit), offset: String(offset) });
     if (programId) params.set('program_id', programId);
     return requestJson<SubgraphResponse>(`/api/graph/overview?${params.toString()}`);
   },
@@ -64,19 +81,33 @@ export const api = {
     requestJson<SubgraphResponse>(`/api/graph/expand/${encodeURIComponent(nodeId)}?limit=${limit}`),
   nodeDetails: (nodeId: string) =>
     requestJson<NodeDetails>(`/api/graph/node/${encodeURIComponent(nodeId)}`),
-  ingestSamples: (ingestKey?: string) =>
-    requestJson<IngestResponse>(
+  ingestSamples: (ingestKey?: string, includeSchemas = true) => {
+    const form = new FormData();
+    form.append('include_schemas', String(includeSchemas));
+    return requestJson<IngestResponse>(
       '/api/ingest/samples',
       {
         method: 'POST',
+        body: form,
         headers: ingestKey ? { 'X-Ingest-Key': ingestKey } : undefined,
       },
       60000,
-    ),
-  ingestFiles: (files: FileList | File[], systemName?: string, ingestKey?: string) => {
+    );
+  },
+  ingestFiles: (
+    files: FileList | File[],
+    systemName?: string,
+    ingestKey?: string,
+    origin: 'upload' | 'folder' = 'upload',
+  ) => {
     const form = new FormData();
-    Array.from(files).forEach((f) => form.append('files', f));
+    Array.from(files).forEach((f) => {
+      form.append('files', f);
+      const webkitRel = (f as File & { webkitRelativePath?: string }).webkitRelativePath;
+      form.append('relative_paths', webkitRel && webkitRel.length > 0 ? webkitRel : f.name);
+    });
     if (systemName) form.append('system_name', systemName);
+    form.append('origin', origin);
     return requestJson<IngestResponse>(
       '/api/ingest/files',
       {
@@ -84,9 +115,44 @@ export const api = {
         body: form,
         headers: ingestKey ? { 'X-Ingest-Key': ingestKey } : undefined,
       },
-      90000,
+      120000,
     );
   },
+  ingestZip: (file: File, systemName?: string, ingestKey?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (systemName) form.append('system_name', systemName);
+    return requestJson<IngestResponse>(
+      '/api/ingest/zip',
+      {
+        method: 'POST',
+        body: form,
+        headers: ingestKey ? { 'X-Ingest-Key': ingestKey } : undefined,
+      },
+      180000,
+    );
+  },
+  ingestGithub: (
+    payload: {
+      repo_url: string;
+      branch?: string;
+      system_name?: string;
+      access_token?: string;
+    },
+    ingestKey?: string,
+  ) =>
+    requestJson<IngestResponse>(
+      '/api/ingest/github',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(ingestKey ? { 'X-Ingest-Key': ingestKey } : {}),
+        },
+        body: JSON.stringify(payload),
+      },
+      180000,
+    ),
   impact: (nodeId: string, direction: 'upstream' | 'downstream' | 'both' = 'both', maxDepth = 4) => {
     const params = new URLSearchParams({ direction, max_depth: String(maxDepth) });
     return requestJson<ImpactResponse>(

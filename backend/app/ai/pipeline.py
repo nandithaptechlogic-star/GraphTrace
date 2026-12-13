@@ -15,15 +15,20 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.ai.providers import AIProvider, AIProviderError, build_ai_provider
 from app.config import Settings
 from app.db.neo4j_client import Neo4jManager
+from app.graph.impact import analyze_impact
 from app.graph.queries import _collect_subgraph, _serialize_node
 
 APPROVED_TEMPLATES = {
     "PROGRAM_DEPENDENTS_AND_CALLS": "Find upstream callers and downstream dependencies for a Program",
+    "MULTI_HOP_IMPACT_ANALYSIS": "Run bounded upstream/downstream multi-hop dependency and impact analysis",
     "PROGRAM_SUMMARY": "Retrieve Program structure (sections, paragraphs, files, calls, business rules)",
-    "FILE_DEPENDENCIES": "Find Programs and Paragraphs that READ or WRITE a File/Table",
+    "FILE_DEPENDENCIES": "Find Programs, Views, Procedures, and Paragraphs that READ or WRITE a File/Table",
+    "PROGRAM_FILE_IO": "Find Files/Tables that a specific Program reads or writes",
+    "DATABASE_SCHEMA_INFO": "Inspect database Tables, Columns, Foreign Keys, Views, and Stored Procedures",
+    "COPYBOOK_USAGE": "Find Copybooks included by COBOL Programs and vice versa",
     "BUSINESS_RULES_LOOKUP": "Find BusinessRules applied by a Program or matching a topic",
     "VARIABLE_USAGE_AND_IMPACT": "Find where a Variable is defined, parent records, and Paragraphs using it",
-    "LANDSCAPE_OVERVIEW": "Summarize Systems, Programs, and Files in the enterprise graph",
+    "LANDSCAPE_OVERVIEW": "Summarize Systems, Programs, Tables, and Files in the enterprise graph",
 }
 
 UNSUPPORTED_PATTERNS = (
@@ -33,14 +38,14 @@ UNSUPPORTED_PATTERNS = (
 
 
 def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
-    q = question.strip()
+    q = re.sub(r"'s\b", "", question.strip(), flags=re.IGNORECASE)
     ql = q.lower()
 
     for pat in UNSUPPORTED_PATTERNS:
         if re.search(pat, ql):
             return "unsupported", []
 
-    # Extract candidate COBOL identifiers (including numeric-prefixed paragraphs like 0100 or 0200-DETERMINE-TIER)
+    # Extract candidate COBOL/code identifiers (including numeric-prefixed paragraphs like 0100)
     raw_tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9_.\-]{1,40}", q)
     stop_words = {
         "which", "what", "where", "when", "who", "whom", "whose", "why", "how",
@@ -50,14 +55,19 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
         "can", "could", "would", "should", "will", "may", "might", "must",
         "program", "programs", "module", "modules", "cobol", "rule", "rules",
         "business", "variable", "variables", "field", "fields", "file", "files",
-        "table", "tables", "database", "depend", "depends", "dependent",
-        "dependency", "dependencies", "affect", "affected", "impact", "impacted",
-        "change", "changes", "changed", "modify", "modified", "modifying",
+        "table", "tables", "database", "schema", "schemas", "depend", "depends",
+        "dependent", "dependency", "dependencies", "affect", "affected", "impact",
+        "impacted", "change", "changes", "changed", "modify", "modified", "modifying",
         "read", "reads", "write", "writes", "call", "calls", "used", "uses", "use",
         "explain", "summarize", "summary", "tell", "show", "give", "find", "list",
         "describe", "about", "from", "into", "with", "relate", "related", "apply",
         "applied", "applies", "happens", "happen", "and", "or", "not", "in", "on",
         "to", "of", "for", "if", "all", "system", "systems", "graph", "please",
+        "main", "repository", "repo", "codebase", "project", "application",
+        "applications", "structure", "architecture", "component", "components",
+        "indirect", "indirectly", "direct", "directly", "relationship",
+        "relationships", "responsibility", "responsibilities", "purpose",
+        "overview", "landscape", "copybook", "copybooks", "break", "breaks",
     }
     candidates: List[str] = []
     for raw in raw_tokens:
@@ -69,16 +79,39 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
             continue
         candidates.append(cleaned_tok.upper())
 
+    if not candidates and any(
+        w in ql
+        for w in (
+            "application", "applications", "system", "systems", "enterprise",
+            "landscape", "repository", "repo", "codebase", "structure",
+            "architecture", "overview", "main",
+        )
+    ):
+        return "landscape_overview", []
+
+    if any(w in ql for w in ("copybook", "copybooks", ".cpy")):
+        return "copybook_usage", candidates
+    if any(
+        w in ql
+        for w in (
+            "foreign key", "primary key", "column", "columns", "stored procedure",
+            "stored procedures", "procedure", "procedures", "view", "views",
+            "schema", "schemas", "ddl", "reference", "references",
+        )
+    ):
+        return "database_schema", candidates
     if any(w in ql for w in ("rule", "rules", "eligibility", "interest", "discount", "overdraft", "condition")):
         return "business_rules", candidates
-    if any(w in ql for w in ("variable", "field", "pic ", "data item", "used")) or any("-" in c for c in candidates):
-        return "variable_usage", candidates
-    if any(w in ql for w in ("file", "table", "dataset", "database", ".dat", ".rpt", "read", "write")):
+    if any(w in ql for w in ("file", "files", "table", "tables", "dataset", "database", ".dat", ".rpt", "read", "write")):
         return "file_dependencies", candidates
-    if any(w in ql for w in ("depend", "call", "caller", "upstream", "downstream", "impact", "affect", "break")):
+    if any(w in ql for w in ("indirect", "indirectly", "impact", "affect", "affected", "what happens", "change", "changes", "modified", "break")):
+        return "multi_hop_impact", candidates
+    if any(w in ql for w in ("depend", "call", "caller", "upstream", "downstream")):
         return "program_dependencies", candidates
-    if any(w in ql for w in ("explain", "purpose", "what does", "summarize", "overview", "describe")):
-        if not candidates and any(w in ql for w in ("system", "enterprise", "landscape", "all", "overview")):
+    if any(w in ql for w in ("variable", "field", "pic ", "data item", "used", "relationship", "relationships")) or any("-" in c for c in candidates):
+        return "variable_usage", candidates
+    if any(w in ql for w in ("explain", "purpose", "what does", "summarize", "overview", "describe", "responsibilities")):
+        if not candidates:
             return "landscape_overview", []
         return "program_summary", candidates
     if candidates:
@@ -124,12 +157,120 @@ def _execute_approved_template(
     """Select and run an approved parameterized Cypher template. Returns (template_name, subgraph, evidence_rows)."""
     max_nodes = min(80, settings.graph_max_nodes)
 
+    if intent == "copybook_usage":
+        template = "COPYBOOK_USAGE"
+        cb_ids = [e["id"] for e in entities if e["nodeType"] == "Copybook"]
+        prog_ids = [e["id"] for e in entities if e["nodeType"] == "Program"]
+        rows = db.run_read(
+            """
+            MATCH (p:Program)-[r:INCLUDES]->(c:Copybook)
+            WHERE (size($cbIds) > 0 AND c.id IN $cbIds)
+               OR (size($progIds) > 0 AND p.id IN $progIds)
+               OR (size($cbIds) = 0 AND size($progIds) = 0)
+            RETURN p, r, c
+            LIMIT 60
+            """,
+            {"cbIds": cb_ids[:5], "progIds": prog_ids[:5]},
+        )
+        ev = [
+            {
+                "programId": r["p"].get("programId") or r["p"].get("name"),
+                "copybook": r["c"].get("name"),
+                "sourceFile": r["r"].get("sourceFile") or r["p"].get("sourceFile"),
+                "startLine": r["r"].get("startLine"),
+            }
+            for r in rows
+        ]
+        return template, _collect_subgraph(rows, max_nodes), ev
+
+    if intent == "database_schema":
+        template = "DATABASE_SCHEMA_INFO"
+        target_ids = [e["id"] for e in entities if e["nodeType"] in ("Table", "View", "StoredProcedure", "Program")]
+        rows = db.run_read(
+            """
+            MATCH (t:Table)
+            WHERE size($ids) = 0 OR coalesce(t.id, elementId(t)) IN $ids
+            OPTIONAL MATCH (t)-[hc:HAS_COLUMN]->(col:Column)
+            OPTIONAL MATCH (t)-[fkOut:REFERENCES]->(refTbl:Table)
+            OPTIONAL MATCH (srcTbl:Table)-[fkIn:REFERENCES]->(t)
+            OPTIONAL MATCH (acc)-[accRel:READS|WRITES]->(t)
+            RETURN t, hc, col, fkOut, refTbl, fkIn, srcTbl, accRel, acc
+            LIMIT 80
+            """,
+            {"ids": target_ids[:5]},
+        )
+        ev = []
+        seen_ev = set()
+        for r in rows:
+            t_node = r["t"]
+            t_name = t_node.get("name")
+            if r.get("fkOut") and r.get("refTbl"):
+                key = ("fkOut", t_name, r["refTbl"].get("name"))
+                if key not in seen_ev:
+                    seen_ev.add(key)
+                    ev.append(
+                        {
+                            "table": t_name,
+                            "relation": "REFERENCES",
+                            "relatedTable": r["refTbl"].get("name"),
+                            "constraint": r["fkOut"].get("constraintName"),
+                            "sourceFile": r["fkOut"].get("sourceFile") or t_node.get("sourceFile"),
+                            "startLine": r["fkOut"].get("startLine") or t_node.get("startLine"),
+                        }
+                    )
+            if r.get("fkIn") and r.get("srcTbl"):
+                key = ("fkIn", r["srcTbl"].get("name"), t_name)
+                if key not in seen_ev:
+                    seen_ev.add(key)
+                    ev.append(
+                        {
+                            "table": r["srcTbl"].get("name"),
+                            "relation": "REFERENCES",
+                            "relatedTable": t_name,
+                            "constraint": r["fkIn"].get("constraintName"),
+                            "sourceFile": r["fkIn"].get("sourceFile") or r["srcTbl"].get("sourceFile"),
+                            "startLine": r["fkIn"].get("startLine") or r["srcTbl"].get("startLine"),
+                        }
+                    )
+            if r.get("acc") and r.get("accRel"):
+                key = ("acc", r["acc"].get("name"), r["accRel"].type, t_name)
+                if key not in seen_ev:
+                    seen_ev.add(key)
+                    ev.append(
+                        {
+                            "accessor": r["acc"].get("name"),
+                            "accessorType": r["acc"].get("nodeType") or "Entity",
+                            "operation": r["accRel"].type,
+                            "table": t_name,
+                            "origin": r["accRel"].get("relationshipOrigin"),
+                            "sourceFile": r["accRel"].get("sourceFile") or t_node.get("sourceFile"),
+                            "startLine": r["accRel"].get("startLine"),
+                        }
+                    )
+            if r.get("col"):
+                col_name = r["col"].get("name")
+                key = ("col", t_name, col_name)
+                if key not in seen_ev and len(ev) < 40:
+                    seen_ev.add(key)
+                    ev.append(
+                        {
+                            "table": t_name,
+                            "column": col_name,
+                            "dataType": r["col"].get("dataType"),
+                            "isPrimaryKey": r["col"].get("isPrimaryKey"),
+                            "sourceFile": t_node.get("sourceFile"),
+                            "startLine": t_node.get("startLine"),
+                        }
+                    )
+        return template, _collect_subgraph(rows, max_nodes), ev
+
     if intent == "landscape_overview":
         template = "LANDSCAPE_OVERVIEW"
         rows = db.run_read(
             """
-            MATCH (s:System)-[r1:CONTAINS_PROGRAM]->(p:Program)
-            OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES]->(t)
+            MATCH (s:System)-[r1:CONTAINS_PROGRAM|CONTAINS]->(p)
+            WHERE p:Program OR p:Table
+            OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES|REFERENCES|INCLUDES]->(t)
             RETURN s, r1, p, r2, t
             LIMIT 80
             """
@@ -137,7 +278,8 @@ def _execute_approved_template(
         ev = [
             {
                 "system": r["s"].get("name"),
-                "program": r["p"].get("programId"),
+                "program": r["p"].get("programId") or r["p"].get("name"),
+                "entityType": r["p"].get("nodeType"),
                 "sourceFile": r["p"].get("sourceFile"),
                 "rel": r["r2"].type if r.get("r2") else None,
                 "target": r["t"].get("name") if r.get("t") else None,
@@ -195,25 +337,88 @@ def _execute_approved_template(
         )
         return template, _collect_subgraph(vis_rows, max_nodes), ev_rows
 
-    if intent == "file_dependencies":
-        template = "FILE_DEPENDENCIES"
-        file_ids = [e["id"] for e in entities if e["nodeType"] == "File"]
-        if not file_ids:
+    if intent == "multi_hop_impact":
+        template = "MULTI_HOP_IMPACT_ANALYSIS"
+        if not entities:
             return template, {"nodes": [], "edges": []}, []
+        target = entities[0]
+        impact_res = analyze_impact(db, settings, node_id=target["id"], direction="both", max_depth=4)
+        ev = []
+        for item in impact_res["upstream"][:15]:
+            first_path = item["paths"][0]["evidence"][0] if item["paths"] and item["paths"][0]["evidence"] else {}
+            ev.append(
+                {
+                    "direction": "upstream",
+                    "impactKind": item["impactKind"],
+                    "distance": item["distance"],
+                    "entity": item["node"]["label"],
+                    "nodeType": item["node"]["nodeType"],
+                    "sourceFile": first_path.get("sourceFile") or item["node"]["properties"].get("sourceFile"),
+                    "startLine": first_path.get("startLine") or item["node"]["properties"].get("startLine"),
+                }
+            )
+        for item in impact_res["downstream"][:15]:
+            first_path = item["paths"][0]["evidence"][0] if item["paths"] and item["paths"][0]["evidence"] else {}
+            ev.append(
+                {
+                    "direction": "downstream",
+                    "impactKind": item["impactKind"],
+                    "distance": item["distance"],
+                    "entity": item["node"]["label"],
+                    "nodeType": item["node"]["nodeType"],
+                    "sourceFile": first_path.get("sourceFile") or item["node"]["properties"].get("sourceFile"),
+                    "startLine": first_path.get("startLine") or item["node"]["properties"].get("startLine"),
+                }
+            )
+        return template, impact_res["subgraph"], ev
+
+    if intent == "file_dependencies":
+        file_ids = [e["id"] for e in entities if e["nodeType"] in ("File", "Table")]
+        if file_ids:
+            template = "FILE_DEPENDENCIES"
+            rows = db.run_read(
+                """
+                MATCH (p)-[r:READS|WRITES]->(f)
+                WHERE coalesce(f.id, elementId(f)) IN $ids AND (f:File OR f:Table) AND (p:Program OR p:Paragraph OR p:View OR p:StoredProcedure)
+                RETURN p, r, f
+                LIMIT 60
+                """,
+                {"ids": file_ids[:5]},
+            )
+            ev = [
+                {
+                    "entity": r["p"].get("name"),
+                    "entityType": r["p"].get("nodeType"),
+                    "programId": r["p"].get("programId"),
+                    "operation": r["r"].type,
+                    "file": r["f"].get("name"),
+                    "sourceFile": r["r"].get("sourceFile"),
+                    "startLine": r["r"].get("startLine"),
+                    "evidence": r["r"].get("evidence"),
+                }
+                for r in rows
+            ]
+            return template, _collect_subgraph(rows, max_nodes), ev
+
+        # Handle "Which files does ACCTMGR read and write?"
+        prog_ids = [e["id"] for e in entities if e["nodeType"] == "Program"]
+        if not prog_ids:
+            return "FILE_DEPENDENCIES", {"nodes": [], "edges": []}, []
+        template = "PROGRAM_FILE_IO"
         rows = db.run_read(
             """
-            MATCH (p)-[r:READS|WRITES]->(f:File)
-            WHERE f.id IN $ids AND (p:Program OR p:Paragraph)
+            MATCH (p:Program)-[r:READS|WRITES]->(f)
+            WHERE coalesce(p.id, elementId(p)) IN $ids AND (f:File OR f:Table)
             RETURN p, r, f
             LIMIT 60
             """,
-            {"ids": file_ids[:5]},
+            {"ids": prog_ids[:3]},
         )
         ev = [
             {
                 "entity": r["p"].get("name"),
-                "entityType": r["p"].get("nodeType"),
-                "programId": r["p"].get("programId"),
+                "entityType": "Program",
+                "programId": r["p"].get("programId") or r["p"].get("name"),
                 "operation": r["r"].type,
                 "file": r["f"].get("name"),
                 "sourceFile": r["r"].get("sourceFile"),
@@ -378,6 +583,20 @@ def _deterministic_explanation(intent: str, evidence_rows: List[Dict[str, Any]],
     if not evidence_rows:
         return "Insufficient evidence in the ingested Neo4j knowledge graph to answer this question."
 
+    if intent == "multi_hop_impact":
+        direct_up = [r for r in evidence_rows if r.get("direction") == "upstream" and r.get("impactKind") == "direct"]
+        ind_up = [r for r in evidence_rows if r.get("direction") == "upstream" and r.get("impactKind") == "indirect"]
+        direct_down = [r for r in evidence_rows if r.get("direction") == "downstream" and r.get("impactKind") == "direct"]
+        ind_down = [r for r in evidence_rows if r.get("direction") == "downstream" and r.get("impactKind") == "indirect"]
+        target_lbl = entities[0]["label"] if entities else "target"
+        lines = [f"Multi-hop impact analysis for {target_lbl}:"]
+        lines.append(f"- Direct upstream ({len(direct_up)}): {', '.join(f'{r['entity']} ({r['nodeType']})' for r in direct_up[:8]) or 'None'}")
+        lines.append(f"- Indirect upstream ({len(ind_up)}): {', '.join(f'{r['entity']} ({r['distance']}h)' for r in ind_up[:8]) or 'None'}")
+        lines.append(f"- Direct downstream ({len(direct_down)}): {', '.join(f'{r['entity']} ({r['nodeType']})' for r in direct_down[:8]) or 'None'}")
+        lines.append(f"- Indirect downstream ({len(ind_down)}): {', '.join(f'{r['entity']} ({r['distance']}h)' for r in ind_down[:8]) or 'None'}")
+        lines.append("Note: Static dependencies identify potential coupling and do not prove a runtime failure will occur.")
+        return "\n".join(lines)
+
     if intent == "program_dependencies":
         upstream = {
             f"{r['upstreamEntity']} ({r['upstreamRel']} @ {r.get('upSourceFile')}:{r.get('upLine')})"
@@ -430,6 +649,32 @@ def _deterministic_explanation(intent: str, evidence_rows: List[Dict[str, Any]],
             }
         )
         return "Variable definition & usage evidence:\n- " + "\n- ".join(items[:15])
+
+    if intent == "copybook_usage":
+        items = sorted(
+            {
+                f"{r['programId']} INCLUDES Copybook {r['copybook']} ({r.get('sourceFile')}:{r.get('startLine')})"
+                for r in evidence_rows
+                if r.get("copybook")
+            }
+        )
+        return "Verified COBOL Copybook inclusion relationships:\n- " + "\n- ".join(items[:20])
+
+    if intent == "database_schema":
+        lines = []
+        for r in evidence_rows[:20]:
+            if r.get("relation") == "REFERENCES":
+                lines.append(
+                    f"Table {r['table']} REFERENCES {r['relatedTable']} ({r.get('constraint') or 'FK'} @ {r.get('sourceFile')}:{r.get('startLine')})"
+                )
+            elif r.get("accessor"):
+                lines.append(
+                    f"{r['accessorType']} {r['accessor']} {r['operation']} Table {r['table']} [origin={r.get('origin')}] ({r.get('sourceFile')}:{r.get('startLine')})"
+                )
+            elif r.get("column"):
+                pk = " PK" if r.get("isPrimaryKey") else ""
+                lines.append(f"Column {r['table']}.{r['column']} : {r.get('dataType')}{pk}")
+        return "Database Schema & Table Relationship Evidence:\n- " + "\n- ".join(dict.fromkeys(lines))
 
     if intent == "landscape_overview":
         progs = sorted({f"{r['system']} -> {r['program']} ({r.get('sourceFile')})" for r in evidence_rows if r.get("program")})
@@ -491,10 +736,14 @@ async def run_nl_query(
         }
 
     preferred_types: Optional[List[str]] = None
-    if intent == "file_dependencies":
-        preferred_types = ["File", "Table"]
-    elif intent == "variable_usage":
-        preferred_types = ["Variable", "Paragraph", "Section", "Function"]
+    if intent == "copybook_usage":
+        preferred_types = ["Copybook", "Program"]
+    elif intent == "database_schema":
+        preferred_types = ["Table", "View", "StoredProcedure", "Column", "Program"]
+    elif intent == "file_dependencies":
+        preferred_types = ["File", "Table", "View", "StoredProcedure", "Program"]
+    elif intent in ("variable_usage", "multi_hop_impact"):
+        preferred_types = ["Program", "Variable", "File", "Table", "Paragraph", "Section", "Function"]
     elif intent in ("program_dependencies", "program_summary"):
         preferred_types = ["Program", "File", "Table", "Variable"]
     elif intent == "business_rules":
@@ -504,7 +753,7 @@ async def run_nl_query(
     if not resolved and preferred_types:
         resolved = _resolve_entities(db, tokens, preferred_types=None)
 
-    if intent != "landscape_overview" and intent != "business_rules" and not resolved:
+    if intent not in ("landscape_overview", "business_rules", "copybook_usage", "database_schema") and not resolved:
         return {
             "question": cleaned,
             "status": "insufficient_evidence",
@@ -585,7 +834,7 @@ async def run_nl_query(
         )
         compact_ev = [
             {k: v for k, v in row.items() if v is not None}
-            for row in evidence_rows[:12]
+            for row in evidence_rows[:10]
         ]
         user_prompt = (
             f"QUESTION: {cleaned}\n"

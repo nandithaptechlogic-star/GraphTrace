@@ -123,3 +123,36 @@ def test_ai_failure_fallback_preserves_grounded_answer():
     )
     assert res2["status"] == "ok"
     assert "ACCTMGR" in res2["answer"].upper()
+
+
+def test_stage6_copybook_and_database_schema_ai_templates():
+    import asyncio
+
+    # Ensure both COBOL samples and SQL DDL schema are loaded (idempotent)
+    seed = client.post("/api/ingest/samples", data={"include_schemas": "true"})
+    assert seed.status_code == 200
+
+    settings = get_settings()
+    r_copy = asyncio.run(
+        run_nl_query(
+            "Which programs use copybook CUSTCOPY?",
+            db=db_manager,
+            settings=settings,
+            provider=DisabledAIProvider(),
+        )
+    )
+    assert r_copy["status"] == "ok"
+    assert r_copy["approvedTemplate"] == "COPYBOOK_USAGE"
+    assert "ACCTMGR" in r_copy["answer"].upper()
+
+    r_fk = asyncio.run(
+        run_nl_query(
+            "Which tables have foreign key references to CUSTOMER_TBL?",
+            db=db_manager,
+            settings=settings,
+            provider=DisabledAIProvider(),
+        )
+    )
+    assert r_fk["status"] == "ok"
+    assert r_fk["approvedTemplate"] == "DATABASE_SCHEMA_INFO"
+    assert "ACCOUNT_MASTER" in r_fk["answer"].upper()

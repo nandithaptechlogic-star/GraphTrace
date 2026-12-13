@@ -11,6 +11,7 @@ interface SidebarControlsProps {
   onSearchQueryChange: (q: string) => void;
   onRunSearch: () => void;
   searchResults: GraphNode[];
+  searchStatus: 'idle' | 'empty' | 'no_match' | 'results';
   onPickSearchResult: (node: GraphNode) => void;
   activeNodeTypes: Set<string>;
   onToggleNodeType: (type: string) => void;
@@ -28,8 +29,8 @@ const LEVELS: Array<{ id: AbstractionLevel; label: string; hint: string }> = [
   { id: 'variable', label: '6. Variable', hint: 'Copybook & working-storage data items' },
 ];
 
-const NODE_TYPE_LIST = ['System', 'Program', 'Section', 'Paragraph', 'File', 'BusinessRule', 'Variable'];
-const REL_TYPE_LIST = ['CALLS', 'PERFORMS', 'READS', 'WRITES', 'APPLIES', 'USES', 'DEFINES', 'CHILD_OF'];
+const BASE_NODE_TYPES = ['System', 'Program', 'Section', 'Paragraph', 'File', 'Table', 'BusinessRule', 'Variable'];
+const BASE_REL_TYPES = ['CALLS', 'PERFORMS', 'READS', 'WRITES', 'APPLIES', 'USES', 'DEFINES', 'CHILD_OF', 'REFERENCES'];
 
 export function SidebarControls({
   level,
@@ -41,6 +42,7 @@ export function SidebarControls({
   onSearchQueryChange,
   onRunSearch,
   searchResults,
+  searchStatus,
   onPickSearchResult,
   activeNodeTypes,
   onToggleNodeType,
@@ -106,6 +108,16 @@ export function SidebarControls({
             Find
           </button>
         </form>
+        {searchStatus === 'empty' && (
+          <div className="muted-text" style={{ marginTop: 6 }}>
+            Enter a program, section, paragraph, file, or variable name.
+          </div>
+        )}
+        {searchStatus === 'no_match' && (
+          <div className="warn-box" style={{ marginTop: 8 }}>
+            No matching entities found for &ldquo;{searchQuery}&rdquo;.
+          </div>
+        )}
         {searchResults.length > 0 && (
           <ul className="search-results">
             {searchResults.map((node) => (
@@ -126,33 +138,37 @@ export function SidebarControls({
         </div>
         <div className="chip-group-label">Entity Types</div>
         <div className="chip-grid">
-          {NODE_TYPE_LIST.map((t) => (
-            <button
-              key={t}
-              type="button"
-              className={`filter-chip ${activeNodeTypes.has(t) ? 'on' : ''}`}
-              onClick={() => onToggleNodeType(t)}
-            >
-              {t}
-              {stats?.nodesByType[t] ? ` (${stats.nodesByType[t]})` : ''}
-            </button>
-          ))}
+          {Array.from(new Set([...BASE_NODE_TYPES, ...Object.keys(stats?.nodesByType ?? {})]))
+            .filter((t) => t !== 'Enterprise' && (BASE_NODE_TYPES.includes(t) || (stats?.nodesByType[t] ?? 0) > 0))
+            .map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={`filter-chip ${activeNodeTypes.has(t) ? 'on' : ''}`}
+                onClick={() => onToggleNodeType(t)}
+              >
+                {t}
+                {stats?.nodesByType[t] ? ` (${stats.nodesByType[t]})` : ''}
+              </button>
+            ))}
         </div>
 
         <div className="chip-group-label" style={{ marginTop: 10 }}>
           Relationship Types
         </div>
         <div className="chip-grid">
-          {REL_TYPE_LIST.map((r) => (
-            <button
-              key={r}
-              type="button"
-              className={`filter-chip ${activeRelTypes.has(r) ? 'on' : ''}`}
-              onClick={() => onToggleRelType(r)}
-            >
-              {r}
-            </button>
-          ))}
+          {Array.from(new Set([...BASE_REL_TYPES, ...Object.keys(stats?.edgesByType ?? {})]))
+            .filter((r) => BASE_REL_TYPES.includes(r) || (stats?.edgesByType[r] ?? 0) > 0)
+            .map((r) => (
+              <button
+                key={r}
+                type="button"
+                className={`filter-chip ${activeRelTypes.has(r) ? 'on' : ''}`}
+                onClick={() => onToggleRelType(r)}
+              >
+                {r}
+              </button>
+            ))}
         </div>
       </section>
     </aside>

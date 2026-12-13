@@ -1,8 +1,10 @@
-"""Approved, parameterized, bounded read-only Cypher query service for graph exploration."""
+"""Approved, parameterized, bounded read-only Cypher query service with pagination and caching."""
 
 from __future__ import annotations
 
 from pathlib import Path
+import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import Settings
@@ -10,20 +12,60 @@ from app.db.neo4j_client import Neo4jManager
 
 ABSTRACTION_LEVELS = ("enterprise", "system", "program", "section", "paragraph", "variable")
 VALID_NODE_TYPES = {
-    "Enterprise", "System", "Program", "Section", "Paragraph",
-    "Function", "Variable", "File", "Table", "BusinessRule", "Rule",
+    "Enterprise", "System", "Application", "Program", "Section", "Paragraph",
+    "Function", "Class", "Module", "Copybook", "Variable",
+    "File", "Table", "Column", "View", "StoredProcedure", "BusinessRule", "Rule",
 }
-VALID_REL_TYPES = {"HAS_SYSTEM", "CONTAINS_PROGRAM", "DEFINES", "CHILD_OF", "CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES"}
+VALID_REL_TYPES = {
+    "HAS_SYSTEM", "CONTAINS_PROGRAM", "CONTAINS", "DEFINES", "CHILD_OF",
+    "CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES",
+    "INCLUDES", "REFERENCES", "HAS_COLUMN", "IMPORTS",
+}
+
+_CACHE_LOCK = threading.Lock()
+_CACHE: Dict[Tuple[Any, ...], Tuple[float, Any]] = {}
+_CACHE_TTL_SEC = 20.0
 
 
-def _serialize_node(node: Any) -> Dict[str, Any]:
-    props = dict(node)
+def invalidate_graph_cache() -> None:
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
+def _cache_get(key: Tuple[Any, ...]) -> Optional[Any]:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        entry = _CACHE.get(key)
+        if entry and now - entry[0] < _CACHE_TTL_SEC:
+            return entry[1]
+        if entry:
+            _CACHE.pop(key, None)
+    return None
+
+
+def _cache_set(key: Tuple[Any, ...], value: Any) -> Any:
+    with _CACHE_LOCK:
+        if len(_CACHE) > 64:
+            _CACHE.clear()
+        _CACHE[key] = (time.monotonic(), value)
+    return value
+
+
+def _serialize_node(node: Any, include_heavy: bool = False) -> Dict[str, Any]:
+    raw_props = dict(node)
     labels = list(node.labels) if hasattr(node, "labels") else []
-    node_type = props.get("nodeType") or (labels[0] if labels else "Unknown")
-    node_id = props.get("id") or getattr(node, "element_id", "")
+    node_type = raw_props.get("nodeType") or (labels[0] if labels else "Unknown")
+    node_id = raw_props.get("id") or getattr(node, "element_id", "")
+
+    if include_heavy:
+        props = raw_props
+    else:
+        # Strip multi-line source snippets from list/graph payloads to keep large subgraphs compact.
+        props = {k: v for k, v in raw_props.items() if k != "snippet"}
+
     return {
         "id": node_id,
-        "label": props.get("name") or props.get("programId") or props.get("title") or str(node_id),
+        "label": raw_props.get("name") or raw_props.get("programId") or raw_props.get("title") or str(node_id),
         "nodeType": node_type,
         "properties": props,
     }
@@ -55,15 +97,21 @@ def _serialize_rel(rel: Any) -> Dict[str, Any]:
 def _collect_subgraph(rows: List[Dict[str, Any]], max_nodes: int) -> Dict[str, Any]:
     nodes_map: Dict[str, Dict[str, Any]] = {}
     edges_map: Dict[str, Dict[str, Any]] = {}
+    overflow = False
 
     for row in rows:
         for val in row.values():
             if val is None:
                 continue
             if hasattr(val, "labels"):
-                sn = _serialize_node(val)
-                if sn["id"] and (sn["id"] in nodes_map or len(nodes_map) < max_nodes):
-                    nodes_map[sn["id"]] = sn
+                sn = _serialize_node(val, include_heavy=False)
+                if sn["id"]:
+                    if sn["id"] in nodes_map:
+                        continue
+                    if len(nodes_map) < max_nodes:
+                        nodes_map[sn["id"]] = sn
+                    else:
+                        overflow = True
             elif hasattr(val, "type") and hasattr(val, "start_node"):
                 sr = _serialize_rel(val)
                 if sr["source"] and sr["target"]:
@@ -71,22 +119,29 @@ def _collect_subgraph(rows: List[Dict[str, Any]], max_nodes: int) -> Dict[str, A
             elif isinstance(val, list):
                 for item in val:
                     if hasattr(item, "labels"):
-                        sn = _serialize_node(item)
-                        if sn["id"] and (sn["id"] in nodes_map or len(nodes_map) < max_nodes):
-                            nodes_map[sn["id"]] = sn
+                        sn = _serialize_node(item, include_heavy=False)
+                        if sn["id"]:
+                            if sn["id"] in nodes_map:
+                                continue
+                            if len(nodes_map) < max_nodes:
+                                nodes_map[sn["id"]] = sn
+                            else:
+                                overflow = True
 
-    # Only keep edges whose endpoints exist in the bounded node set
     bounded_edges = [
         e for e in edges_map.values() if e["source"] in nodes_map and e["target"] in nodes_map
     ]
     return {
         "nodes": list(nodes_map.values()),
         "edges": bounded_edges,
-        "truncated": len(nodes_map) >= max_nodes,
+        "truncated": overflow or len(nodes_map) >= max_nodes,
     }
 
 
 def get_graph_stats(db: Neo4jManager) -> Dict[str, Any]:
+    cached = _cache_get(("stats",))
+    if cached is not None:
+        return cached
     node_rows = db.run_read(
         "MATCH (n) RETURN coalesce(n.nodeType, labels(n)[0]) AS nodeType, count(n) AS count ORDER BY count DESC"
     )
@@ -95,13 +150,16 @@ def get_graph_stats(db: Neo4jManager) -> Dict[str, Any]:
     )
     total_nodes = sum(r["count"] for r in node_rows)
     total_edges = sum(r["count"] for r in rel_rows)
-    return {
-        "totalNodes": total_nodes,
-        "totalEdges": total_edges,
-        "isEmpty": total_nodes == 0,
-        "nodesByType": {r["nodeType"]: r["count"] for r in node_rows},
-        "edgesByType": {r["relType"]: r["count"] for r in rel_rows},
-    }
+    return _cache_set(
+        ("stats",),
+        {
+            "totalNodes": total_nodes,
+            "totalEdges": total_edges,
+            "isEmpty": total_nodes == 0,
+            "nodesByType": {r["nodeType"]: r["count"] for r in node_rows},
+            "edgesByType": {r["relType"]: r["count"] for r in rel_rows},
+        },
+    )
 
 
 def get_overview_subgraph(
@@ -109,87 +167,114 @@ def get_overview_subgraph(
     settings: Settings,
     level: str = "system",
     limit: int = 120,
+    offset: int = 0,
     program_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Return a clean, level-scoped subgraph so users are never dumped thousands of nodes."""
+    """Return a clean, paginated, level-scoped subgraph without dumping entire enterprises."""
     lvl = level.lower()
     if lvl not in ABSTRACTION_LEVELS:
         raise ValueError(f"Unsupported abstraction level '{level}'. Expected one of {ABSTRACTION_LEVELS}.")
 
     capped_limit = max(10, min(limit, settings.graph_max_nodes))
+    safe_offset = max(0, offset)
     prog_filter = program_id.strip().upper() if program_id else None
+
+    cache_key = ("overview", lvl, capped_limit, safe_offset, prog_filter)
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    # Fetch +1 row to detect whether additional pages exist beyond offset + limit
+    query_limit = capped_limit + 1
 
     if lvl == "enterprise":
         rows = db.run_read(
             """
             MATCH (e:Enterprise)-[r:HAS_SYSTEM]->(s:System)
             RETURN e, r, s
-            LIMIT $limit
+            ORDER BY s.name
+            SKIP $offset LIMIT $limit
             """,
-            {"limit": capped_limit},
+            {"offset": safe_offset, "limit": query_limit},
         )
     elif lvl == "system":
         rows = db.run_read(
             """
-            MATCH (s:System)-[r1:CONTAINS_PROGRAM]->(p:Program)
-            OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES]->(target)
-            WHERE target:Program OR target:File OR target:Table
+            MATCH (s:System)-[r1:CONTAINS_PROGRAM|CONTAINS]->(p)
+            WHERE any(lbl IN labels(p) WHERE lbl IN ['Program', 'Table', 'View', 'StoredProcedure'])
+            OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES|REFERENCES]->(target)
+            WHERE any(lbl IN labels(target) WHERE lbl IN ['Program', 'File', 'Table', 'View', 'StoredProcedure'])
             RETURN s, r1, p, r2, target
-            LIMIT $limit
+            ORDER BY s.name, p.name
+            SKIP $offset LIMIT $limit
             """,
-            {"limit": capped_limit},
+            {"offset": safe_offset, "limit": query_limit},
         )
     elif lvl == "program":
         rows = db.run_read(
             """
             MATCH (p:Program)
             WHERE $prog IS NULL OR p.programId = $prog OR p.name = $prog
-            OPTIONAL MATCH (p)-[r:CALLS|READS|WRITES|APPLIES]->(t)
-            WHERE t:Program OR t:File OR t:Table OR t:BusinessRule OR t:Rule
+            OPTIONAL MATCH (p)-[r:CALLS|READS|WRITES|APPLIES|INCLUDES]->(t)
+            WHERE any(lbl IN labels(t) WHERE lbl IN ['Program', 'File', 'Table', 'View', 'Copybook', 'BusinessRule', 'Rule'])
             RETURN p, r, t
-            LIMIT $limit
+            ORDER BY p.name
+            SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "limit": capped_limit},
+            {"prog": prog_filter, "offset": safe_offset, "limit": query_limit},
         )
     elif lvl == "section":
         rows = db.run_read(
             """
             MATCH (p:Program)-[r1:DEFINES]->(sec)
-            WHERE (sec:Section OR sec:Function) AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
-            OPTIONAL MATCH (sec)-[r2:DEFINES]->(para:Paragraph)
+            WHERE any(lbl IN labels(sec) WHERE lbl IN ['Section', 'Function'])
+              AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
+            OPTIONAL MATCH (sec)-[r2:DEFINES]->(para)
+            WHERE 'Paragraph' IN labels(para)
             RETURN p, r1, sec, r2, para
-            LIMIT $limit
+            ORDER BY p.name, sec.name
+            SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "limit": capped_limit},
+            {"prog": prog_filter, "offset": safe_offset, "limit": query_limit},
         )
     elif lvl == "paragraph":
         rows = db.run_read(
             """
             MATCH (p:Program)-[:DEFINES*1..2]->(para)
-            WHERE (para:Paragraph OR para:Function) AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
+            WHERE any(lbl IN labels(para) WHERE lbl IN ['Paragraph', 'Function'])
+              AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
             OPTIONAL MATCH (para)-[r:PERFORMS|CALLS|READS|WRITES|APPLIES]->(t)
             RETURN para, r, t
-            LIMIT $limit
+            ORDER BY para.programId, para.name
+            SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "limit": capped_limit},
+            {"prog": prog_filter, "offset": safe_offset, "limit": query_limit},
         )
     else:  # variable
         rows = db.run_read(
             """
             MATCH (p:Program)-[:DEFINES]->(v:Variable)
-            WHERE $prog IS NULL OR p.programId = $prog
+            WHERE $prog IS NULL OR p.programId = $prog OR p.name = $prog
             OPTIONAL MATCH (para:Paragraph)-[ru:USES]->(v)
             OPTIONAL MATCH (v)-[rc:CHILD_OF]->(parent:Variable)
             RETURN p, v, ru, para, rc, parent
-            LIMIT $limit
+            ORDER BY v.programId, v.name
+            SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "limit": capped_limit},
+            {"prog": prog_filter, "offset": safe_offset, "limit": query_limit},
         )
 
-    graph = _collect_subgraph(rows, max_nodes=capped_limit)
+    has_more = len(rows) > capped_limit
+    page_rows = rows[:capped_limit]
+    graph = _collect_subgraph(page_rows, max_nodes=capped_limit)
+    graph["truncated"] = bool(graph["truncated"] or has_more)
+    graph["hasMore"] = has_more
+    graph["offset"] = safe_offset
+    graph["limit"] = capped_limit
+    graph["nextOffset"] = safe_offset + capped_limit if has_more else None
     graph["level"] = lvl
     graph["programFilter"] = prog_filter
-    return graph
+    return _cache_set(cache_key, graph)
 
 
 def search_entities(
@@ -198,11 +283,13 @@ def search_entities(
     query: str,
     node_types: Optional[List[str]] = None,
     limit: int = 30,
+    offset: int = 0,
 ) -> List[Dict[str, Any]]:
     q = (query or "").strip()
     if not q:
         return []
     capped = max(1, min(limit, settings.graph_max_nodes))
+    safe_offset = max(0, offset)
     valid_types = [t for t in (node_types or []) if t in VALID_NODE_TYPES]
 
     rows = db.run_read(
@@ -216,11 +303,11 @@ def search_entities(
           )
         RETURN n
         ORDER BY coalesce(n.nodeType, labels(n)[0]), n.name
-        LIMIT $limit
+        SKIP $offset LIMIT $limit
         """,
-        {"q": q, "types": valid_types, "limit": capped},
+        {"q": q, "types": valid_types, "offset": safe_offset, "limit": capped},
     )
-    return [_serialize_node(r["n"]) for r in rows]
+    return [_serialize_node(r["n"], include_heavy=False) for r in rows]
 
 
 def expand_node_neighborhood(
@@ -228,8 +315,10 @@ def expand_node_neighborhood(
     settings: Settings,
     node_id: str,
     limit: int = 50,
+    offset: int = 0,
 ) -> Dict[str, Any]:
     capped = max(5, min(limit, settings.graph_max_nodes))
+    safe_offset = max(0, offset)
     rows = db.run_read(
         """
         MATCH (n)
@@ -237,13 +326,18 @@ def expand_node_neighborhood(
         OPTIONAL MATCH (n)-[r_out]->(out_n)
         OPTIONAL MATCH (in_n)-[r_in]->(n)
         RETURN n, r_out, out_n, r_in, in_n
-        LIMIT $limit
+        SKIP $offset LIMIT $limit
         """,
-        {"node_id": node_id, "limit": capped},
+        {"node_id": node_id, "offset": safe_offset, "limit": capped + 1},
     )
     if not rows:
         raise KeyError(f"Entity '{node_id}' not found in knowledge graph.")
-    return _collect_subgraph(rows, max_nodes=capped)
+    has_more = len(rows) > capped
+    graph = _collect_subgraph(rows[:capped], max_nodes=capped)
+    graph["hasMore"] = has_more
+    graph["offset"] = safe_offset
+    graph["truncated"] = bool(graph["truncated"] or has_more)
+    return graph
 
 
 def get_connection_overview(db: Neo4jManager, settings: Settings) -> Dict[str, Any]:
@@ -304,7 +398,7 @@ def get_node_details(db: Neo4jManager, node_id: str) -> Dict[str, Any]:
     if not node_rows:
         raise KeyError(f"Entity '{node_id}' not found in knowledge graph.")
 
-    node_data = _serialize_node(node_rows[0]["n"])
+    node_data = _serialize_node(node_rows[0]["n"], include_heavy=True)
     props = node_data["properties"]
 
     outgoing_rows = db.run_read(
@@ -327,11 +421,11 @@ def get_node_details(db: Neo4jManager, node_id: str) -> Dict[str, Any]:
     )
 
     outgoing = [
-        {"relType": r["relType"], "relProps": r["relProps"], "node": _serialize_node(r["t"])}
+        {"relType": r["relType"], "relProps": r["relProps"], "node": _serialize_node(r["t"], include_heavy=False)}
         for r in outgoing_rows
     ]
     incoming = [
-        {"relType": r["relType"], "relProps": r["relProps"], "node": _serialize_node(r["s"])}
+        {"relType": r["relType"], "relProps": r["relProps"], "node": _serialize_node(r["s"], include_heavy=False)}
         for r in incoming_rows
     ]
 
