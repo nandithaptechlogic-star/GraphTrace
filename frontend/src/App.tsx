@@ -73,6 +73,10 @@ export default function App() {
   const [serverGroups, setServerGroups] = useState<GroupClusterItem[]>([]);
   const [clusterMapActive, setClusterMapActive] = useState(false);
   const [expandState, setExpandState] = useState<{ nodeId: string; hasMore: boolean; nextOffset: number } | null>(null);
+  const [expandedNodeIds, setExpandedNodeIds] = useState<Set<string>>(() => new Set());
+  const expandSnapshotsRef = useRef<
+    Map<string, { nodes: GraphNode[]; edges: GraphEdge[]; truncated: boolean }>
+  >(new Map());
   const [neo4jModalOpen, setNeo4jModalOpen] = useState(false);
   const [neo4jInfo, setNeo4jInfo] = useState<Neo4jConnectionInfo | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -164,6 +168,8 @@ export default function App() {
       setImpactData(null);
       setClusterMapActive(false);
       setExpandState(null);
+      expandSnapshotsRef.current.clear();
+      setExpandedNodeIds(new Set());
       try {
         const limit = targetLevel === 'variable' ? 80 : 140;
         const res = await api.overview(targetLevel, limit, prog || undefined, offset, sys || undefined);
@@ -286,9 +292,21 @@ export default function App() {
     async (nodeId: string, offset = 0) => {
       setGraphError(null);
       setClusterMapActive(false);
+      if (offset === 0 && !expandSnapshotsRef.current.has(nodeId)) {
+        expandSnapshotsRef.current.set(nodeId, {
+          nodes: rawNodes,
+          edges: rawEdges,
+          truncated,
+        });
+      }
       try {
         const sub = await api.expand(nodeId, 50, offset);
         mergeSubgraph(sub.nodes, sub.edges);
+        setExpandedNodeIds((prev) => {
+          const next = new Set(prev);
+          next.add(nodeId);
+          return next;
+        });
         setExpandState(
           sub.hasMore
             ? { nodeId, hasMore: true, nextOffset: sub.nextOffset ?? offset + 50 }
@@ -301,8 +319,24 @@ export default function App() {
         setGraphError(err instanceof Error ? err.message : 'Failed to expand node');
       }
     },
-    [handleSelectNode, mergeSubgraph],
+    [handleSelectNode, mergeSubgraph, rawEdges, rawNodes, truncated],
   );
+
+  const handleCollapseExpanded = useCallback(() => {
+    if (!selectedId) return;
+    const snap = expandSnapshotsRef.current.get(selectedId);
+    if (!snap) return;
+    setRawNodes(snap.nodes);
+    setRawEdges(snap.edges);
+    setTruncated(snap.truncated);
+    expandSnapshotsRef.current.delete(selectedId);
+    setExpandedNodeIds((prev) => {
+      const next = new Set(prev);
+      next.delete(selectedId);
+      return next;
+    });
+    setExpandState(null);
+  }, [selectedId]);
 
   const handleRunSearch = async () => {
     const trimmed = searchQuery.trim();
@@ -568,6 +602,7 @@ export default function App() {
             activeClusterKey={groupMode === 'system' ? systemFilter : groupMode === 'program' ? programFilter : ''}
             clusterMapActive={clusterMapActive}
             expandHasMore={Boolean(selectedId && expandState?.nodeId === selectedId && expandState.hasMore)}
+            canCollapseSelected={Boolean(selectedId && expandedNodeIds.has(selectedId))}
             onPrevPage={() => {
               const step = level === 'variable' ? 80 : 140;
               void loadOverview(level, programFilter, Math.max(0, pageOffset - step), systemFilter);
@@ -600,6 +635,7 @@ export default function App() {
                 void handleExpandNode(selectedId, expandState.nextOffset);
               }
             }}
+            onCollapseExpanded={handleCollapseExpanded}
             onResetView={() => {
               detailsReqRef.current += 1;
               impactReqRef.current += 1;
@@ -620,6 +656,8 @@ export default function App() {
               setServerGroups([]);
               setClusterMapActive(false);
               setExpandState(null);
+              expandSnapshotsRef.current.clear();
+              setExpandedNodeIds(new Set());
               setLayoutMode('dagre');
               setActiveNodeTypes(new Set(DEFAULT_NODE_TYPES));
               setActiveRelTypes(new Set(DEFAULT_REL_TYPES));

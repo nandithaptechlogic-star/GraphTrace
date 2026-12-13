@@ -239,6 +239,7 @@ def test_security_malicious_zips_and_cleanup(tmp_path):
 
 
 def test_security_github_credential_store_and_timeout_cleanup(monkeypatch):
+    import base64
     import subprocess
     import tempfile
 
@@ -252,18 +253,14 @@ def test_security_github_credential_store_and_timeout_cleanup(monkeypatch):
     assert r_branch.status_code == 400
 
     secret = "ghp_SUPERSECRETTOKEN_12345"
+    basic_b64 = base64.b64encode(f"x-access-token:{secret}".encode("utf-8")).decode("ascii")
     observed = {}
     before_creds = set(Path(tempfile.gettempdir()).glob("cognivex_cred_*"))
 
     def fake_timeout_run(cmd, capture_output=True, text=True, timeout=60, env=None):
         observed["cmd"] = list(cmd)
         observed["env"] = dict(env or {})
-        cred_dirs = list(Path(tempfile.gettempdir()).glob("cognivex_cred_*"))
-        observed["cred_files_during_exec"] = [
-            (str(p), (p / "git-credentials").read_text(encoding="utf-8"))
-            for p in cred_dirs
-            if (p / "git-credentials").exists()
-        ]
+        observed["cred_files_during_exec"] = list(Path(tempfile.gettempdir()).glob("cognivex_cred_*"))
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
 
     monkeypatch.setattr(subprocess, "run", fake_timeout_run)
@@ -273,12 +270,13 @@ def test_security_github_credential_store_and_timeout_cleanup(monkeypatch):
     )
     assert r_to.status_code == 400
     assert secret not in r_to.text
-    # Ensure PAT never appeared in command-line args or env dict
-    assert all(secret not in str(arg) for arg in observed["cmd"])
+    assert basic_b64 not in r_to.text
+    # Ensure neither PAT nor encoded auth appeared in command-line args or plaintext NTFS files
+    assert all(secret not in str(arg) and basic_b64 not in str(arg) for arg in observed["cmd"])
     assert all(secret not in str(val) for val in observed["env"].values())
-    assert any("credential.helper=store --file=" in str(arg) for arg in observed["cmd"])
-    assert len(observed["cred_files_during_exec"]) == 1
-    # Temp credentials file & directory must be removed after timeout cleanup
+    assert observed["env"].get("GIT_CONFIG_COUNT") == "1"
+    assert observed["env"].get("GIT_CONFIG_KEY_0") == "http.https://github.com/.extraheader"
+    assert len(observed["cred_files_during_exec"]) == 0
     after_creds = set(Path(tempfile.gettempdir()).glob("cognivex_cred_*"))
     assert len(after_creds - before_creds) == 0
 

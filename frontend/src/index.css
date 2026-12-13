@@ -450,6 +450,8 @@ textarea {
   width: 100%;
   min-height: 360px;
   background: var(--canvas-bg);
+  touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .canvas-banner {
@@ -469,6 +471,18 @@ textarea {
   background: var(--surface-alt);
   overflow-x: auto;
   font-size: 11px;
+}
+
+.edge-inspector-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  flex-wrap: wrap;
 }
 
 .canvas-legend {

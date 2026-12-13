@@ -1,8 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import cytoscape, { type Core, type ElementDefinition } from 'cytoscape';
 // @ts-expect-error cytoscape-dagre has no bundled TS declarations
 import dagre from 'cytoscape-dagre';
-import { Download, Expand, Maximize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Download, Expand, Maximize2, Minimize2, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { GraphEdge, GraphNode, GroupClusterItem } from '../types/graph';
 import {
   buildGraphSvgString,
@@ -35,6 +35,7 @@ interface GraphCanvasProps {
   activeClusterKey?: string;
   clusterMapActive?: boolean;
   expandHasMore?: boolean;
+  canCollapseSelected?: boolean;
   onPrevPage?: () => void;
   onNextPage?: () => void;
   onLayoutChange: (mode: LayoutMode) => void;
@@ -44,6 +45,7 @@ interface GraphCanvasProps {
   onSelectNode: (nodeId: string) => void;
   onExpandNode: (nodeId: string) => void;
   onExpandMore?: () => void;
+  onCollapseExpanded?: () => void;
   onResetView: () => void;
   truncated?: boolean;
 }
@@ -179,6 +181,16 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
       },
     },
     {
+      selector: 'edge:selected',
+      style: {
+        'line-color': isDark ? '#38bdf8' : '#0284c7',
+        'target-arrow-color': isDark ? '#38bdf8' : '#0284c7',
+        width: 3.4,
+        opacity: 1,
+        'z-index': 999,
+      },
+    },
+    {
       selector: 'node:selected, node.active-node',
       style: {
         'border-color': isDark ? '#f8fafc' : '#0f172a',
@@ -210,6 +222,7 @@ export function GraphCanvas({
   activeClusterKey = '',
   clusterMapActive = false,
   expandHasMore = false,
+  canCollapseSelected = false,
   onPrevPage,
   onNextPage,
   onLayoutChange,
@@ -219,6 +232,7 @@ export function GraphCanvas({
   onSelectNode,
   onExpandNode,
   onExpandMore,
+  onCollapseExpanded,
   onResetView,
   truncated,
 }: GraphCanvasProps) {
@@ -226,8 +240,19 @@ export function GraphCanvas({
   const cyRef = useRef<Core | null>(null);
   const onSelectRef = useRef(onSelectNode);
   const onExpandRef = useRef(onExpandNode);
+  const edgesMapRef = useRef<Map<string, GraphEdge>>(new Map());
+  const nodesMapRef = useRef<Map<string, GraphNode>>(new Map());
   onSelectRef.current = onSelectNode;
   onExpandRef.current = onExpandNode;
+
+  const [zoomPercent, setZoomPercent] = useState(100);
+  const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
+
+  useEffect(() => {
+    edgesMapRef.current = new Map(edges.map((e) => [e.id, e]));
+    nodesMapRef.current = new Map(nodes.map((n) => [n.id, n]));
+    setSelectedEdge((prev) => (prev ? edgesMapRef.current.get(prev.id) ?? null : null));
+  }, [nodes, edges]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -235,16 +260,23 @@ export function GraphCanvas({
     const cy = cytoscape({
       container: containerRef.current,
       wheelSensitivity: 0.25,
-      minZoom: 0.15,
-      maxZoom: 2.8,
+      minZoom: 0.02,
+      maxZoom: 16,
       style: buildCytoscapeStyles(theme),
     });
 
     cy.on('tap', 'node', (evt) => {
       const id = evt.target.id();
       if (!id.startsWith('group:')) {
+        setSelectedEdge(null);
         onSelectRef.current(id);
       }
+    });
+
+    cy.on('tap', 'edge', (evt) => {
+      const id = evt.target.id();
+      const edgeObj = edgesMapRef.current.get(id) ?? null;
+      setSelectedEdge(edgeObj);
     });
 
     cy.on('dbltap', 'node', (evt) => {
@@ -254,11 +286,12 @@ export function GraphCanvas({
       }
     });
 
+    cy.on('zoom', () => {
+      setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
+    });
+
     const observer = new ResizeObserver(() => {
       cy.resize();
-      if (cy.nodes().length > 0) {
-        cy.fit(undefined, 36);
-      }
     });
     observer.observe(containerRef.current);
 
@@ -400,16 +433,54 @@ export function GraphCanvas({
 
       cy.layout(layoutOptions as cytoscape.LayoutOptions).run();
       cy.fit(undefined, 36);
+      setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
     }
-  }, [nodes, edges, selectedId, upstreamIds, downstreamIds, highlightedIds, layoutMode, groupMode, theme, serverGroups, clusterMapActive]);
+  }, [nodes, edges, layoutMode, groupMode, theme, serverGroups, clusterMapActive]);
+
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    const hasImpact = upstreamIds.size > 0 || downstreamIds.size > 0;
+    cy.batch(() => {
+      cy.nodes().forEach((item) => {
+        const nodeEl = item as cytoscape.NodeSingular;
+        const id = nodeEl.id();
+        if (id.startsWith('group:')) return;
+        nodeEl.removeClass('active-node upstream downstream ai-hit dimmed');
+        if (id === selectedId) nodeEl.addClass('active-node');
+        if (upstreamIds.has(id)) nodeEl.addClass('upstream');
+        if (downstreamIds.has(id)) nodeEl.addClass('downstream');
+        if (highlightedIds.has(id)) nodeEl.addClass('ai-hit');
+        if (hasImpact && id !== selectedId && !upstreamIds.has(id) && !downstreamIds.has(id)) {
+          nodeEl.addClass('dimmed');
+        }
+      });
+      cy.edges().forEach((item) => {
+        const edgeEl = item as cytoscape.EdgeSingular;
+        const src = edgeEl.source().id();
+        const dst = edgeEl.target().id();
+        edgeEl.removeClass('impact-edge dimmed');
+        const isImpactEdge =
+          (upstreamIds.has(src) || downstreamIds.has(src) || src === selectedId) &&
+          (upstreamIds.has(dst) || downstreamIds.has(dst) || dst === selectedId);
+        if (hasImpact && isImpactEdge) {
+          edgeEl.addClass('impact-edge');
+        } else if (hasImpact) {
+          edgeEl.addClass('dimmed');
+        }
+      });
+    });
+  }, [selectedId, upstreamIds, downstreamIds, highlightedIds]);
 
   const handleZoom = (factor: number) => {
     const cy = cyRef.current;
     if (!cy) return;
+    const nextZoom = Math.min(16, Math.max(0.02, cy.zoom() * factor));
     cy.zoom({
-      level: cy.zoom() * factor,
+      level: nextZoom,
       renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
     });
+    setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
   };
 
   const downloadBlob = (content: BlobPart, mime: string, ext: string) => {
@@ -593,7 +664,17 @@ export function GraphCanvas({
           <button type="button" className="icon-btn" title="Zoom out" onClick={() => handleZoom(0.8)}>
             <ZoomOut size={15} />
           </button>
-          <button type="button" className="icon-btn" title="Fit graph" onClick={() => cyRef.current?.fit(undefined, 36)}>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Fit graph"
+            onClick={() => {
+              const cy = cyRef.current;
+              if (!cy) return;
+              cy.fit(undefined, 36);
+              setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
+            }}
+          >
             <Maximize2 size={15} />
           </button>
           {selectedId && (
@@ -616,7 +697,25 @@ export function GraphCanvas({
               Expand More (+50)
             </button>
           )}
-          <button type="button" className="btn-secondary-sm" onClick={onResetView}>
+          {selectedId && canCollapseSelected && onCollapseExpanded && (
+            <button
+              type="button"
+              className="btn-secondary-sm"
+              data-testid="collapse-expanded-btn"
+              onClick={onCollapseExpanded}
+              title="Collapse expanded neighbors back to previous view"
+            >
+              <Minimize2 size={14} /> Collapse
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-secondary-sm"
+            onClick={() => {
+              setSelectedEdge(null);
+              onResetView();
+            }}
+          >
             <RotateCcw size={14} /> Reset
           </button>
           <span className="export-group" title="Export visible graph">
@@ -642,6 +741,9 @@ export function GraphCanvas({
           View: <strong>{levelLabel ?? 'Graph'}</strong> ({effectiveLayoutLabel})
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <span className="muted-tag" data-testid="zoom-percent" title="Current canvas zoom">
+            Zoom: {zoomPercent}%
+          </span>
           <span>
             Showing <strong>{nodes.length}</strong> nodes &bull; <strong>{edges.length}</strong> edges
             {typeof totalDbNodes === 'number' ? ` (of ${totalDbNodes} in Neo4j)` : ''}
@@ -691,6 +793,43 @@ export function GraphCanvas({
               {g.key} ({g.nodeCount})
             </button>
           ))}
+        </div>
+      )}
+
+      {selectedEdge && (
+        <div className="edge-inspector-bar" data-testid="selected-edge-bar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className="rel-pill">{selectedEdge.type}</span>
+            <strong>
+              {nodesMapRef.current.get(selectedEdge.source)?.label ?? selectedEdge.source} &rarr;{' '}
+              {nodesMapRef.current.get(selectedEdge.target)?.label ?? selectedEdge.target}
+            </strong>
+            {Boolean(selectedEdge.properties?.sourceFile) && (
+              <span className="muted-text">
+                {String(selectedEdge.properties.sourceFile)}
+                {selectedEdge.properties?.startLine ? `:${String(selectedEdge.properties.startLine)}` : ''}
+              </span>
+            )}
+            {Boolean(selectedEdge.properties?.evidence) && (
+              <span className="muted-text">&bull; {String(selectedEdge.properties.evidence)}</span>
+            )}
+          </div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button type="button" className="btn-secondary-sm" onClick={() => onSelectNode(selectedEdge.source)}>
+              Source
+            </button>
+            <button type="button" className="btn-secondary-sm" onClick={() => onSelectNode(selectedEdge.target)}>
+              Target
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Clear selected relationship"
+              onClick={() => setSelectedEdge(null)}
+            >
+              <X size={13} />
+            </button>
+          </div>
         </div>
       )}
 

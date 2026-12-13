@@ -219,3 +219,22 @@ def test_priority4_combined_call_and_read_and_landscape_citations():
     assert r_inc["status"] == "ok"
     assert r_inc["approvedTemplate"] == "COPYBOOK_USAGE"
     assert "ACCTMGR" in r_inc["answer"].upper()
+
+
+def test_system_overview_exist_phrasing_routes_to_landscape():
+    import asyncio
+
+    settings = get_settings()
+    res = asyncio.run(
+        run_nl_query(
+            "What systems and applications exist in this repository?",
+            db=db_manager,
+            settings=settings,
+            provider=DisabledAIProvider(),
+        )
+    )
+    assert res["status"] == "ok"
+    assert res["intent"] == "landscape_overview"
+    assert res["approvedTemplate"] == "LANDSCAPE_OVERVIEW"
+    assert len(res["citations"]) >= 1
+    assert any(sys_name in res["answer"].upper() for sys_name in ("ACCOUNT", "LOAN", "BATCH", "RATE"))

@@ -69,7 +69,9 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
         "indirect", "indirectly", "direct", "directly", "relationship",
         "relationships", "responsibility", "responsibilities", "purpose",
         "overview", "landscape", "copybook", "copybooks", "break", "breaks",
-        "module", "modules",
+        "module", "modules", "exist", "exists", "existing", "present",
+        "available", "list", "contain", "contains", "consist", "consists",
+        "have", "has", "had",
     }
     candidates: List[str] = []
     for raw in raw_tokens:

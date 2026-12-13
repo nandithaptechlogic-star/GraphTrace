@@ -11,12 +11,17 @@ import type {
   SubgraphResponse,
 } from '../types/graph';
 
+const cyHandlers: Record<string, ((evt: { target: { id: () => string } }) => void)[]> = {};
+let mockZoomLevel = 1;
+
 const mockCyNodes: Array<{
   id: () => string;
   isParent: () => boolean;
   position: () => { x: number; y: number };
   boundingBox: () => { x1: number; y1: number; x2: number; y2: number };
   data: (k: string) => unknown;
+  removeClass: () => void;
+  addClass: () => void;
 }> = [
   {
     id: () => 'group:BANKING_CORE',
@@ -24,6 +29,8 @@ const mockCyNodes: Array<{
     position: () => ({ x: 180, y: 120 }),
     boundingBox: () => ({ x1: 40, y1: 30, x2: 320, y2: 210 }),
     data: (k: string) => (k === 'label' ? 'BANKING_CORE' : undefined),
+    removeClass: vi.fn(),
+    addClass: vi.fn(),
   },
   {
     id: () => 'prog:BATCHSET',
@@ -31,6 +38,8 @@ const mockCyNodes: Array<{
     position: () => ({ x: 120, y: 100 }),
     boundingBox: () => ({ x1: 80, y1: 80, x2: 160, y2: 120 }),
     data: (k: string) => (k === 'label' ? 'BATCHSET' : k === 'nodeType' ? 'Program' : undefined),
+    removeClass: vi.fn(),
+    addClass: vi.fn(),
   },
   {
     id: () => 'prog:ACCTMGR',
@@ -38,6 +47,8 @@ const mockCyNodes: Array<{
     position: () => ({ x: 240, y: 140 }),
     boundingBox: () => ({ x1: 200, y1: 120, x2: 280, y2: 160 }),
     data: (k: string) => (k === 'label' ? 'ACCTMGR' : k === 'nodeType' ? 'Program' : undefined),
+    removeClass: vi.fn(),
+    addClass: vi.fn(),
   },
 ];
 
@@ -56,11 +67,27 @@ vi.mock('cytoscape', () => {
   });
 
   const cyFactory = () => ({
-    on: vi.fn(),
+    on: (event: string, selectorOrCb: string | ((evt: { target: { id: () => string } }) => void), cb?: (evt: { target: { id: () => string } }) => void) => {
+      const key = typeof selectorOrCb === 'string' ? `${event}:${selectorOrCb}` : event;
+      const fn = typeof selectorOrCb === 'function' ? selectorOrCb : cb;
+      if (fn) {
+        cyHandlers[key] = cyHandlers[key] ?? [];
+        cyHandlers[key].push(fn);
+      }
+    },
     destroy: vi.fn(),
     resize: vi.fn(),
-    fit: vi.fn(),
-    zoom: vi.fn(() => 1),
+    fit: vi.fn(() => {
+      mockZoomLevel = 1;
+    }),
+    zoom: vi.fn((arg?: { level: number }) => {
+      if (arg && typeof arg === 'object' && 'level' in arg) {
+        mockZoomLevel = arg.level;
+      }
+      return mockZoomLevel;
+    }),
+    width: () => 800,
+    height: () => 600,
     batch: (cb: () => void) => cb(),
     elements: () => ({ remove: vi.fn() }),
     add: vi.fn(),
@@ -431,10 +458,45 @@ describe('CogniVex App UI & State Regression Suite', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Expand More \(\+50\)/i })).toBeInTheDocument();
+      expect(screen.getByTestId('collapse-expanded-btn')).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole('button', { name: /Expand More \(\+50\)/i }));
     await waitFor(() => {
       expect(api.expand).toHaveBeenCalledWith(NODE_ACCTMGR.id, 50, 50);
+    });
+
+    fireEvent.click(screen.getByTestId('collapse-expanded-btn'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('collapse-expanded-btn')).not.toBeInTheDocument();
+    });
+  });
+
+  it('supports unrestricted continuous zoom buttons and edge selection bar', async () => {
+    Object.keys(cyHandlers).forEach((k) => delete cyHandlers[k]);
+    mockZoomLevel = 1;
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const zoomInBtn = screen.getByTitle('Zoom in');
+    const zoomOutBtn = screen.getByTitle('Zoom out');
+    // Repeated ZoomIn past old 2.8x cap
+    for (let i = 0; i < 6; i++) fireEvent.click(zoomInBtn);
+    expect(mockZoomLevel).toBeGreaterThan(3.0);
+    expect(screen.getByTestId('zoom-percent')).toHaveTextContent(/Zoom: [3-9]\d{2}%/);
+
+    // Repeated ZoomOut past old 0.15x cap
+    for (let i = 0; i < 18; i++) fireEvent.click(zoomOutBtn);
+    expect(mockZoomLevel).toBeLessThan(0.15);
+
+    // Simulate clicking edge e1
+    const edgeHandlers = cyHandlers['tap:edge'] ?? [];
+    expect(edgeHandlers.length).toBeGreaterThan(0);
+    edgeHandlers.forEach((fn) => fn({ target: { id: () => 'e1' } }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('selected-edge-bar')).toBeInTheDocument();
+      expect(screen.getByTestId('selected-edge-bar')).toHaveTextContent('CALLS');
     });
   });
 });

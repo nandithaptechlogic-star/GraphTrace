@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import logging
 import os
 from pathlib import Path, PurePosixPath
 import re
-import stat
 import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional, Union
@@ -49,13 +49,18 @@ class ProjectIngestionError(ValueError):
     """Raised when a GitHub URL, ZIP archive, or project input fails safety validation."""
 
 
-def _sanitize_token_text(text: str, token: Optional[str]) -> str:
-    if not token:
+def _sanitize_token_text(text: str, token: Optional[str], extra_secrets: Optional[List[str]] = None) -> str:
+    if not token and not extra_secrets:
         return text
-    redacted = text.replace(token, "***")
-    encoded = quote(token, safe="")
-    if encoded and encoded != token:
-        redacted = redacted.replace(encoded, "***")
+    redacted = text
+    if token:
+        redacted = redacted.replace(token, "***")
+        encoded = quote(token, safe="")
+        if encoded and encoded != token:
+            redacted = redacted.replace(encoded, "***")
+    for sec in extra_secrets or []:
+        if sec:
+            redacted = redacted.replace(sec, "***")
     return redacted
 
 
@@ -296,56 +301,49 @@ def ingest_github_repo(
 
     with tempfile.TemporaryDirectory(prefix="cognivex_gh_") as tmpdir:
         repo_dir = Path(tmpdir) / repo
-        cred_dir = tempfile.TemporaryDirectory(prefix="cognivex_cred_")
-        creds_file: Optional[Path] = None
+        env = os.environ.copy()
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["GCM_INTERACTIVE"] = "never"
+        extra_secrets: List[str] = []
+
+        cmd = [
+            "git",
+            "-c", "credential.helper=",
+            "-c", "credential.interactive=never",
+        ]
+        if token:
+            # Pass auth header strictly via Git 2.31+ in-memory env config so zero plaintext
+            # credential files touch Windows NTFS and zero secrets appear in argv.
+            basic_auth = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+            extra_secrets.append(basic_auth)
+            env["GIT_CONFIG_COUNT"] = "1"
+            env["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader"
+            env["GIT_CONFIG_VALUE_0"] = f"AUTHORIZATION: basic {basic_auth}"
+
+        cmd.extend(["clone", "--depth", "1"])
+        if safe_branch:
+            cmd.extend(["--branch", safe_branch])
+        cmd.extend([canonical_url, str(repo_dir)])
+
         try:
-            cmd = ["git"]
-            if token:
-                creds_file = Path(cred_dir.name) / "git-credentials"
-                encoded_token = quote(token, safe="")
-                creds_file.write_text(
-                    f"https://x-access-token:{encoded_token}@github.com\n",
-                    encoding="utf-8",
-                )
-                os.chmod(creds_file, stat.S_IRUSR | stat.S_IWUSR)
-                # Reset inherited credential helpers so only this scoped 0600 file supplies creds
-                cmd.extend([
-                    "-c", "credential.helper=",
-                    "-c", f"credential.helper=store --file={creds_file.as_posix()}",
-                    "-c", "credential.interactive=never",
-                ])
-
-            cmd.extend(["clone", "--depth", "1"])
-            if safe_branch:
-                cmd.extend(["--branch", safe_branch])
-            cmd.extend([canonical_url, str(repo_dir)])
-
-            env = os.environ.copy()
-            env["GIT_TERMINAL_PROMPT"] = "0"
-            env["GCM_INTERACTIVE"] = "never"
-
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
             except subprocess.TimeoutExpired as exc:
                 raise ProjectIngestionError("GitHub clone timed out after 60 seconds.") from exc
             except OSError as exc:
                 raise ProjectIngestionError(
-                    _sanitize_token_text(f"Git executable unavailable: {exc}", token)
+                    _sanitize_token_text(f"Git executable unavailable: {exc}", token, extra_secrets)
                 ) from exc
 
             if proc.returncode != 0:
-                err_msg = _sanitize_token_text((proc.stderr or proc.stdout or "Clone failed").strip(), token)
+                err_msg = _sanitize_token_text((proc.stderr or proc.stdout or "Clone failed").strip(), token, extra_secrets)
                 err_msg = re.sub(r"Cloning into '[^']+'\.\.\.\s*", "", err_msg).strip()
                 logger.warning("GitHub clone failed for %s/%s: %s", owner, repo, err_msg)
                 raise ProjectIngestionError(f"Failed to clone GitHub repository: {err_msg}")
         finally:
-            if creds_file is not None and creds_file.exists():
-                try:
-                    creds_file.write_bytes(b"\x00" * creds_file.stat().st_size)
-                    creds_file.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            cred_dir.cleanup()
+            env.pop("GIT_CONFIG_VALUE_0", None)
+            env.pop("GIT_CONFIG_KEY_0", None)
+            env.pop("GIT_CONFIG_COUNT", None)
 
         # Capture actual resolved branch and commit SHA for provenance
         br_proc = subprocess.run(
