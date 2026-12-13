@@ -783,7 +783,6 @@ export default function App() {
             setClusterMapActive(false);
             setProgramFilter(prog);
           }}
-          availablePrograms={availablePrograms}
           searchQuery={searchQuery}
           onSearchQueryChange={(q) => {
             setSearchQuery(q);

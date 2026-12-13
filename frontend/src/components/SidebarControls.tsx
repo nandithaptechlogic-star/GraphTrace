@@ -10,7 +10,6 @@ interface SidebarControlsProps {
   availableSystems?: string[];
   programFilter: string;
   onProgramFilterChange: (prog: string) => void;
-  availablePrograms: string[];
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
   onRunSearch: () => void;
@@ -66,7 +65,6 @@ export function SidebarControls({
   availableSystems = [],
   programFilter,
   onProgramFilterChange,
-  availablePrograms,
   searchQuery,
   onSearchQueryChange,
   onRunSearch,
@@ -122,22 +120,17 @@ export function SidebarControls({
           </>
         )}
 
-        <label className="field-label" style={{ marginTop: 10 }}>
-          Focus Program
-        </label>
-        <select
-          aria-label="Focus Program"
-          className="select-full"
-          value={programFilter}
-          onChange={(e) => onProgramFilterChange(e.target.value)}
-        >
-          <option value="">All Programs</option>
-          {availablePrograms.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
+        {programFilter && (
+          <button
+            type="button"
+            className="filter-chip on"
+            style={{ marginTop: 8, width: '100%', textAlign: 'left' }}
+            onClick={() => onProgramFilterChange('')}
+            title="Clear active program focus"
+          >
+            Focused: {programFilter} &times;
+          </button>
+        )}
       </section>
 
       <section className="panel-card">
