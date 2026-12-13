@@ -1381,6 +1381,324 @@ button:disabled {
   padding: 9px 14px;
 }
 
+.github-inline-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.github-inline-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.github-inline-row button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@keyframes ingestStageIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ingest-stage-enter {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: ingestStageIn 200ms var(--ease-out);
+}
+
+.pipeline-view {
+  gap: 12px;
+}
+
+.pipeline-source-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pipeline-status-pill {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+
+.pipeline-status-pill.is-running,
+.pipeline-status-pill.is-queued {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-ink);
+}
+
+.pipeline-status-pill.is-completed {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.pipeline-status-pill.is-failed,
+.pipeline-status-pill.is-cancelled {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.pipeline-graph-canvas {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--canvas-bg);
+  padding: 8px 10px;
+}
+
+.pipeline-svg {
+  width: 100%;
+  height: 118px;
+  display: block;
+}
+
+.pipeline-edge {
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  transition: stroke 220ms var(--ease-out);
+}
+
+@keyframes pipelineEdgeFlow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+.pipeline-edge.is-active {
+  stroke: var(--accent);
+  stroke-dasharray: 4 4;
+  stroke-width: 2;
+  animation: pipelineEdgeFlow 650ms linear infinite;
+}
+
+.pipeline-edge.is-done {
+  stroke: var(--ok);
+  stroke-width: 2;
+}
+
+.pipeline-edge.is-error {
+  stroke: var(--danger);
+}
+
+.pipeline-node-core {
+  fill: var(--surface-alt);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  transition: fill 220ms var(--ease-out), stroke 220ms var(--ease-out);
+}
+
+.pipeline-node.is-active .pipeline-node-core {
+  fill: var(--accent);
+  stroke: var(--accent-ink);
+}
+
+.pipeline-node.is-done .pipeline-node-core {
+  fill: var(--ok);
+  stroke: var(--ok);
+}
+
+.pipeline-node.is-error .pipeline-node-core {
+  fill: var(--danger);
+  stroke: var(--danger);
+}
+
+@keyframes pipelineNodePulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+.pipeline-node-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pipelineNodePulse 1.4s var(--ease-out) infinite;
+}
+
+.pipeline-node-label {
+  fill: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.pipeline-node.is-active .pipeline-node-label,
+.pipeline-node.is-done .pipeline-node-label {
+  fill: var(--ink);
+}
+
+.pipeline-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pipeline-step {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
+}
+
+.pipeline-step.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.pipeline-step.is-done {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+}
+
+.pipeline-step.is-error {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
+.pipeline-step-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--muted);
+}
+
+.pipeline-step.is-active .pipeline-step-badge {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.pipeline-step.is-done .pipeline-step-badge {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #ffffff;
+}
+
+.pipeline-step.is-error .pipeline-step-badge {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
+.pipeline-step-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pipeline-step-copy strong {
+  font-size: 12px;
+}
+
+.pipeline-step-copy span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+@keyframes spinSlow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-icon {
+  animation: spinSlow 0.9s linear infinite;
+}
+
+.pipeline-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+
+@keyframes progressSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.pipeline-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 260ms var(--ease-out);
+}
+
+.pipeline-progress-fill.is-indeterminate {
+  animation: progressSlide 1.3s ease-in-out infinite;
+}
+
+.pipeline-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ingest-stage-enter,
+  .pipeline-edge.is-active,
+  .pipeline-node-ring,
+  .spin-icon,
+  .pipeline-progress-fill.is-indeterminate {
+    animation: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .github-inline-row,
+  .pipeline-steps {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
+}
+
 .two-col {
   display: grid;
   grid-template-columns: 1fr 1fr;

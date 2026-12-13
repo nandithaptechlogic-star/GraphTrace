@@ -1095,7 +1095,13 @@ describe('CogniVex App UI & State Regression Suite', () => {
       ),
     );
 
-    // Switch to ZIP Archive and paste a .zip file via Ctrl+V
+    // Transitions cleanly into the animated 4-phase Graph Generation view
+    expect(await screen.findByTestId('ingest-pipeline-view')).toBeInTheDocument();
+    expect(screen.getByText('Build Graph')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Explore Graph/i })).toBeInTheDocument();
+
+    // Return via Import Another -> switch to ZIP Archive and paste a .zip file via Ctrl+V
+    fireEvent.click(screen.getByRole('button', { name: /Import Another/i }));
     fireEvent.click(screen.getByRole('tab', { name: /ZIP Archive/i }));
     const zipArchive = new File(['PK\x03\x04test'], 'repo-bundle.zip', { type: 'application/zip' });
     const dialog = screen.getByRole('dialog');
@@ -1110,5 +1116,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     await waitFor(() => expect(screen.getByText('repo-bundle.zip')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /Upload & Extract ZIP/i }));
     await waitFor(() => expect(submitZipSpy).toHaveBeenCalledWith(zipArchive, undefined, undefined));
+    expect(await screen.findByTestId('ingest-pipeline-view')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Explore Graph/i })).toBeInTheDocument();
   });
 });

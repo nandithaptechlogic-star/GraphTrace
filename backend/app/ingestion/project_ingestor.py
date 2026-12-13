@@ -242,6 +242,18 @@ def discover_and_ingest_project(
 
     code_graph_summary = None
     if parsed_code_batch:
+        if progress_cb is not None:
+            progress_cb(
+                {
+                    "discoveredFiles": len(all_files),
+                    "processedFiles": len(all_files),
+                    "succeededFiles": sum(1 for r in results if r.get("status") == "ok"),
+                    "failedFiles": sum(1 for r in results if r.get("status") == "error"),
+                    "skippedFiles": sum(unsupported_by_ext.values()),
+                    "currentFile": "Neo4j Knowledge Graph",
+                    "stage": "writing_graph",
+                }
+            )
         code_proj = resolve_project_namespace(project_ns, explicit_system)
         code_graph_summary = ingest_parsed_code_project(
             db=db,
