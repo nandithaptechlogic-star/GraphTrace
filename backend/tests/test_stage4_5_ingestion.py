@@ -404,3 +404,54 @@ def test_sql_multi_schema_nested_procedure_and_qualified_exec_sql(tmp_path):
         s.run("MATCH (n) DETACH DELETE n")
     seed = client.post("/api/ingest/samples", data={"include_schemas": "true"})
     assert seed.status_code == 200
+
+
+def test_banking_schema_column_metadata_and_line_numbers():
+    from app.ingestion.sql_parser import parse_sql_ddl_file
+
+    schema_path = SAMPLES_DIR / "BANKING_SCHEMA.sql"
+    parsed = parse_sql_ddl_file(schema_path)
+    cols_by_key = {
+        (c["qualifiedTable"], c["name"]): c
+        for tbl in parsed["tables"]
+        for c in tbl.get("columns", [])
+    }
+
+    expected_parser = {
+        ("BANKING_CORE.ACCOUNT_MASTER", "ACCT_ID"): ("VARCHAR(12)", False, True, 13),
+        ("BANKING_CORE.LOAN_LEDGER", "LOAN_ID"): ("VARCHAR(12)", False, True, 21),
+        ("BANKING_CORE.LOAN_LEDGER", "ACCT_ID"): ("VARCHAR(12)", False, False, 22),
+        ("BANKING_CORE.LOAN_LEDGER", "PRINCIPAL"): ("DECIMAL(11,2)", False, False, 23),
+        ("BANKING_CORE.LOAN_LEDGER", "EFFECTIVE_RATE"): ("DECIMAL(6,4)", False, False, 24),
+        ("BANKING_CORE.LOAN_LEDGER", "APPROVAL_STATUS"): ("CHAR(1)", False, False, 25),
+    }
+    for key, (dtype, nullable, is_pk, line_no) in expected_parser.items():
+        col = cols_by_key[key]
+        assert col["dataType"] == dtype
+        assert col["nullable"] is nullable
+        assert col["isPrimaryKey"] is is_pk
+        assert col["startLine"] == line_no
+        assert col["endLine"] == line_no
+        assert col["sourceFile"] == "BANKING_SCHEMA.sql"
+        assert key[1] in col.get("snippet", "")
+
+    # Verify Neo4j persistence + API /api/graph/node/{id} details for every checked column
+    client = authenticated_client(app, role="operator")
+    seed = client.post("/api/ingest/samples", data={"include_schemas": "true"})
+    assert seed.status_code == 200
+
+    for (qtable, cname), (dtype, nullable, is_pk, line_no) in expected_parser.items():
+        col_id = f"col:{qtable}:{cname}"
+        res = client.get(f"/api/graph/node/{col_id}")
+        assert res.status_code == 200, f"Missing node {col_id}"
+        payload = res.json()
+        props = payload["node"]["properties"]
+        assert props["dataType"] == dtype
+        assert props["nullable"] is nullable
+        assert props["isPrimaryKey"] is is_pk
+        assert props["qualifiedTable"] == qtable
+        assert props["sourceFile"] == "BANKING_SCHEMA.sql"
+        assert props["startLine"] == line_no
+        assert props["endLine"] == line_no
+        snippet_lines = payload["sourceSnippet"]["lines"]
+        assert any(sline["line"] == line_no and cname in sline["text"] for sline in snippet_lines)

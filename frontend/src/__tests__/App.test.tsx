@@ -814,4 +814,64 @@ describe('CogniVex App UI & State Regression Suite', () => {
     await waitFor(() => expect(sendSpy).toHaveBeenCalled());
     expect(await screen.findByText('654321')).toBeInTheDocument();
   });
+
+  it('displays SQL Column metadata, data type, nullability, owning table, and exact source line in Details', async () => {
+    const colNode: GraphNode = {
+      id: 'col:BANKING_CORE.LOAN_LEDGER:PRINCIPAL',
+      label: 'PRINCIPAL',
+      nodeType: 'Column',
+      properties: {
+        name: 'PRINCIPAL',
+        dataType: 'DECIMAL(11,2)',
+        nullable: false,
+        isPrimaryKey: false,
+        tableName: 'LOAN_LEDGER',
+        schemaName: 'BANKING_CORE',
+        qualifiedTable: 'BANKING_CORE.LOAN_LEDGER',
+        sourceFile: 'BANKING_SCHEMA.sql',
+        startLine: 23,
+        endLine: 23,
+        snippet: '    PRINCIPAL DECIMAL(11, 2) NOT NULL,',
+      },
+    };
+    vi.spyOn(api, 'search').mockResolvedValue({
+      query: 'PRINCIPAL',
+      results: [colNode],
+    });
+    vi.spyOn(api, 'expand').mockResolvedValue({
+      nodes: [colNode],
+      edges: [],
+      truncated: false,
+      hasMore: false,
+      offset: 0,
+      nextOffset: null,
+    });
+    vi.spyOn(api, 'nodeDetails').mockResolvedValue({
+      node: colNode,
+      outgoing: [],
+      incoming: [],
+      sourceSnippet: {
+        file: 'BANKING_SCHEMA.sql',
+        lines: [{ line: 23, text: '    PRINCIPAL DECIMAL(11, 2) NOT NULL,' }],
+      },
+    });
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    fireEvent.change(searchInput, { target: { value: 'PRINCIPAL' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+
+    const resultBtn = await screen.findByRole('button', { name: /Column\s*PRINCIPAL/i });
+    fireEvent.click(resultBtn);
+
+    const metaCard = await screen.findByTestId('column-metadata-card');
+    expect(metaCard).toHaveTextContent('DECIMAL(11,2)');
+    expect(metaCard).toHaveTextContent('NOT NULL');
+    expect(metaCard).toHaveTextContent('BANKING_CORE.LOAN_LEDGER');
+    expect(screen.getByText('BANKING_SCHEMA.sql')).toBeInTheDocument();
+    expect(screen.getByText('Lines').nextElementSibling).toHaveTextContent('23');
+    expect(screen.getByText(/PRINCIPAL DECIMAL\(11, 2\) NOT NULL/)).toBeInTheDocument();
+  });
 });

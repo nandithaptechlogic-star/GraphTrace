@@ -220,6 +220,53 @@ export function RightInspector({
                   </div>
                 </div>
 
+                {(node.nodeType === 'Column' || props.dataType !== undefined || props.nullable !== undefined) && (
+                  <div className="kv-card" data-testid="column-metadata-card">
+                    <div className="kv-title">Column Metadata</div>
+                    <div className="kv-grid">
+                      <span>Data Type</span>
+                      <strong>{props.dataType ? String(props.dataType) : 'N/A'}</strong>
+                      <span>Nullability</span>
+                      <strong>
+                        {props.nullable === false
+                          ? 'NOT NULL'
+                          : props.nullable === true
+                            ? 'NULLABLE'
+                            : 'Unknown'}
+                      </strong>
+                      <span>Primary Key</span>
+                      <strong>{props.isPrimaryKey ? 'Yes (PRIMARY KEY)' : 'No'}</strong>
+                      <span>Owning Table</span>
+                      <strong>
+                        {String(
+                          props.qualifiedTable ||
+                            (props.schemaName && props.tableName
+                              ? `${props.schemaName}.${props.tableName}`
+                              : props.tableName ?? 'N/A'),
+                        )}
+                      </strong>
+                      {props.isUnique !== undefined && (
+                        <>
+                          <span>Unique</span>
+                          <strong>{props.isUnique ? 'Yes' : 'No'}</strong>
+                        </>
+                      )}
+                      {props.isAutoIncrement !== undefined && Boolean(props.isAutoIncrement) && (
+                        <>
+                          <span>Auto Increment</span>
+                          <strong>Yes</strong>
+                        </>
+                      )}
+                      {props.defaultValue !== undefined && props.defaultValue !== null && (
+                        <>
+                          <span>Default</span>
+                          <strong>{String(props.defaultValue)}</strong>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {details.sourceSnippet && (
                   <div className="kv-card">
                     <div className="kv-title">

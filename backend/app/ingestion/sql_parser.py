@@ -444,14 +444,21 @@ def _parse_table_item(
         return None, [], None, None
 
     col_name = item[0].upper
+    end_line_no = item[-1].line
     type_parts = [item[1].upper]
     pos = 2
+    if pos < len(item) and item[pos].upper in ("VARYING", "PRECISION") and len(type_parts) == 1:
+        type_parts.append(f" {item[pos].upper}")
+        pos += 1
     if pos < len(item) and item[pos].raw == "(":
         end_tp = _find_matching_paren(item, pos)
         if end_tp != -1:
             inner = ",".join(t.raw for t in item[pos + 1 : end_tp] if t.raw != ",")
             type_parts.append(f"({inner})")
             pos = end_tp + 1
+    if pos < len(item) and item[pos].upper in ("UNSIGNED", "SIGNED", "ZEROFILL"):
+        type_parts.append(f" {item[pos].upper}")
+        pos += 1
     data_type = "".join(type_parts)
 
     rest_upper = [t.upper for t in item[pos:]]
@@ -489,6 +496,12 @@ def _parse_table_item(
             "dataType": data_type,
             "nullable": nullable,
             "isPrimaryKey": is_pk,
+            "tableName": table_name,
+            "schemaName": table_schema,
+            "qualifiedTable": table_qname,
+            "sourceFile": source_file,
+            "startLine": line_no,
+            "endLine": end_line_no,
         },
         [col_name] if is_pk else [],
         inline_fk,
@@ -726,6 +739,7 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
             for item in body_items:
                 col, pks, fk, ctext = _parse_table_item(item, t_schema, t_name, t_qname, src_name)
                 if col:
+                    col["snippet"] = _sql_snippet(col["startLine"], col["endLine"], max_lines=3)
                     columns.append(col)
                 pk_cols.extend(pks)
                 if fk:

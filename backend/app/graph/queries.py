@@ -925,6 +925,26 @@ def get_node_details(db: Neo4jManager, node_id: str) -> Dict[str, Any]:
         for r in incoming_rows
     ]
 
+    if node_data.get("nodeType") == "Column":
+        owning_table = next(
+            (item["node"] for item in incoming if item["relType"] == "HAS_COLUMN" and item["node"].get("nodeType") == "Table"),
+            None,
+        )
+        if owning_table:
+            tprops = owning_table.get("properties") or {}
+            if not props.get("tableName") and owning_table.get("label"):
+                props["tableName"] = owning_table["label"]
+            if not props.get("schemaName") and tprops.get("schemaName"):
+                props["schemaName"] = tprops["schemaName"]
+            if not props.get("qualifiedTable"):
+                qname = tprops.get("qualifiedName") or (
+                    f"{tprops['schemaName']}.{owning_table['label']}"
+                    if tprops.get("schemaName") and owning_table.get("label")
+                    else owning_table.get("label")
+                )
+                if qname:
+                    props["qualifiedTable"] = qname
+
     snippet = _read_source_snippet(
         props.get("sourceFile"),
         props.get("startLine"),

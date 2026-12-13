@@ -74,9 +74,13 @@ def ingest_parsed_sql(
                     "tableId": t_id,
                     "tableName": t_name,
                     "schemaName": sql_schema,
+                    "qualifiedTable": qname,
                     "dataType": col["dataType"],
                     "nullable": col["nullable"],
                     "isPrimaryKey": col["isPrimaryKey"],
+                    "startLine": col.get("startLine"),
+                    "endLine": col.get("endLine"),
+                    "snippet": col.get("snippet"),
                 }
             )
 
@@ -262,11 +266,15 @@ def ingest_parsed_sql(
                     SET c.name = row.name,
                         c.tableName = row.tableName,
                         c.schemaName = row.schemaName,
+                        c.qualifiedTable = row.qualifiedTable,
                         c.projectName = coalesce($proj, c.projectName),
                         c.dataType = row.dataType,
                         c.nullable = row.nullable,
                         c.isPrimaryKey = row.isPrimaryKey,
                         c.sourceFile = $source_file,
+                        c.startLine = row.startLine,
+                        c.endLine = row.endLine,
+                        c.snippet = row.snippet,
                         c.extractionMethod = 'cognivex-sql-ddl:1.1',
                         c.nodeType = 'Column'
                     MERGE (t)-[:HAS_COLUMN {relationshipOrigin: 'declared_ddl'}]->(c)
