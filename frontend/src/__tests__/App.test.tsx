@@ -948,4 +948,32 @@ describe('CogniVex App UI & State Regression Suite', () => {
       ),
     );
   });
+
+  it('shows clean empty graph prompt without Bundled Samples controls when Neo4j has zero nodes', async () => {
+    vi.spyOn(api, 'stats').mockResolvedValue({
+      totalNodes: 0,
+      totalEdges: 0,
+      isEmpty: true,
+      nodesByType: {},
+      edgesByType: {},
+    });
+    vi.spyOn(api, 'overview').mockResolvedValue({
+      nodes: [],
+      edges: [],
+      truncated: false,
+      hasMore: false,
+      offset: 0,
+      limit: 140,
+    });
+
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Knowledge Graph Is Empty' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Ingest Bundled/i })).not.toBeInTheDocument();
+
+    const ingestButtons = screen.getAllByRole('button', { name: 'Ingest Project' });
+    fireEvent.click(ingestButtons[ingestButtons.length - 1]);
+
+    expect(await screen.findByRole('tab', { name: /Files \/ SQL/i })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Bundled Samples/i })).not.toBeInTheDocument();
+  });
 });

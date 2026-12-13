@@ -651,19 +651,6 @@ export default function App() {
     [aiResponse],
   );
 
-  const handleQuickIngestSamples = async () => {
-    setGraphLoading(true);
-    try {
-      await api.ingestSamples();
-      await refreshMetadata();
-      await loadOverview(level, programFilter);
-    } catch (err) {
-      setGraphError(err instanceof Error ? err.message : 'Sample ingestion failed');
-    } finally {
-      setGraphLoading(false);
-    }
-  };
-
   const canIngest = currentUser?.role === 'operator' || currentUser?.role === 'admin';
   const canAdmin = currentUser?.role === 'admin';
 
@@ -990,16 +977,13 @@ export default function App() {
                 <h3>Knowledge Graph Is Empty</h3>
                 <p className="muted-text">
                   {canIngest
-                    ? 'Ingest the bundled Enterprise Banking COBOL samples or upload your own .cbl/.cob/.cpy files to build the live Neo4j graph.'
+                    ? 'Ingest a GitHub repository, ZIP archive, local project folder, source/SQL files, or MariaDB schema to build the live Neo4j graph.'
                     : 'Your current viewer role is read-only. Ask an Operator or Administrator to ingest source repositories.'}
                 </p>
                 {canIngest && (
                   <div className="action-row" style={{ justifyContent: 'center', marginTop: 12 }}>
-                    <button type="button" className="btn-primary-sm" onClick={() => void handleQuickIngestSamples()}>
-                      Ingest Bundled COBOL Samples
-                    </button>
-                    <button type="button" className="btn-secondary-sm" onClick={() => setIngestOpen(true)}>
-                      Upload Custom Files
+                    <button type="button" className="btn-primary-sm" onClick={() => setIngestOpen(true)}>
+                      Ingest Project
                     </button>
                   </div>
                 )}

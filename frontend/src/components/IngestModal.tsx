@@ -20,11 +20,10 @@ interface IngestModalProps {
   onIngestComplete: () => void;
 }
 
-type IngestTab = 'samples' | 'files' | 'folder' | 'zip' | 'github' | 'mariadb';
+type IngestTab = 'files' | 'folder' | 'zip' | 'github' | 'mariadb';
 
 export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProps) {
-  const [tab, setTab] = useState<IngestTab>('samples');
-  const [includeSchemas, setIncludeSchemas] = useState(true);
+  const [tab, setTab] = useState<IngestTab>('files');
   const [files, setFiles] = useState<FileList | null>(null);
   const [folderFiles, setFolderFiles] = useState<FileList | null>(null);
   const [zipFile, setZipFile] = useState<File | null>(null);
@@ -82,20 +81,6 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
   }, [open, onClose]);
 
   if (!open) return null;
-
-  const handleSamples = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.ingestSamples(ingestKey || undefined, includeSchemas);
-      setReport(res);
-      onIngestComplete();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sample ingestion failed');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleFilesUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -263,18 +248,6 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'samples'}
-            className={`ingest-tab ${tab === 'samples' ? 'active' : ''}`}
-            onClick={() => {
-              setTab('samples');
-              setError(null);
-            }}
-          >
-            <Database size={13} /> Bundled Samples
-          </button>
-          <button
-            type="button"
-            role="tab"
             aria-selected={tab === 'files'}
             className={`ingest-tab ${tab === 'files' ? 'active' : ''}`}
             onClick={() => {
@@ -333,26 +306,6 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
             <Database size={13} /> MariaDB Schema
           </button>
         </div>
-
-        {tab === 'samples' && (
-          <div className="ingest-section">
-            <h3>Bundled Enterprise Banking Samples</h3>
-            <p className="muted-text">
-              Includes 5 COBOL programs, 2 copybooks, and optional enterprise SQL DDL schema (`BANKING_SCHEMA.sql`) linked to embedded `EXEC SQL` statements.
-            </p>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={includeSchemas}
-                onChange={(e) => setIncludeSchemas(e.target.checked)}
-              />
-              <span>Include SQL DDL schema (`BANKING_SCHEMA.sql`) &amp; table links</span>
-            </label>
-            <button type="button" className="btn-primary-sm" disabled={loading} onClick={handleSamples}>
-              {loading ? 'Parsing & Ingesting...' : 'Ingest Bundled Enterprise Samples'}
-            </button>
-          </div>
-        )}
 
         {tab === 'files' && (
           <form onSubmit={handleFilesUpload} className="ingest-section">
