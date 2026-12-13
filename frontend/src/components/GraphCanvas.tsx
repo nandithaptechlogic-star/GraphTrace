@@ -68,6 +68,20 @@ interface GraphCanvasProps {
   truncated?: boolean;
 }
 
+function formatNodeDisplayLabel(rawLabel: string): string {
+  const cleaned = rawLabel.trim();
+  if (!cleaned) return rawLabel;
+  // Use concise leaf segment for file paths or dotted module namespaces while keeping full label in hover/inspector.
+  const slashParts = cleaned.split(/[\\/]/).filter(Boolean);
+  const tail = slashParts.length > 1 ? slashParts[slashParts.length - 1] : cleaned;
+  const dotParts = tail.split('.').filter(Boolean);
+  const compact =
+    dotParts.length >= 3 && !/\.(js|jsx|ts|tsx|mjs|cjs|py|rs|cbl|cob|cpy|sql|json)$/i.test(tail)
+      ? dotParts[dotParts.length - 1]
+      : tail;
+  return compact.length > 18 ? `${compact.slice(0, 16)}..` : compact;
+}
+
 function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
   const isDark = theme === 'dark';
   return [
@@ -92,21 +106,19 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
       selector: 'node',
       style: {
         label: 'data(label)',
-        'font-size': '10px',
+        'font-size': '8.5px',
         'font-family': "'IBM Plex Sans', system-ui, sans-serif",
         'font-weight': 500,
         'text-valign': 'bottom',
         'text-halign': 'center',
-        'text-margin-y': 5,
+        'text-margin-y': 4,
         'text-wrap': 'ellipsis',
-        'text-max-width': '108px',
-        'min-zoomed-font-size': 6,
-        'text-background-color': isDark ? '#0b1019' : '#fafbfd',
-        'text-background-opacity': 0.88,
-        'text-background-padding': '2px',
-        'text-background-shape': 'roundrectangle',
-        width: 24,
-        height: 24,
+        'text-max-width': '78px',
+        'min-zoomed-font-size': 7,
+        'text-outline-color': isDark ? '#0b1019' : '#fafbfd',
+        'text-outline-width': 2,
+        width: 22,
+        height: 22,
         'background-color': 'data(bg)',
         'border-color': 'data(border)',
         'border-width': 1.5,
@@ -119,38 +131,30 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
     {
       selector: 'node[nodeType = "Enterprise"], node[nodeType = "System"], node[nodeType = "Application"], node[nodeType = "Program"], node[nodeType = "Module"]',
       style: {
-        width: 30,
-        height: 30,
+        width: 26,
+        height: 26,
         'font-weight': 600,
-        'font-size': '10.5px',
+        'font-size': '9px',
       },
     },
     {
       selector: 'node[nodeType = "Variable"], node[nodeType = "Column"]',
       style: {
-        width: 18,
-        height: 18,
-        'font-size': '9.5px',
+        width: 16,
+        height: 16,
+        'font-size': '8px',
       },
     },
     {
       selector: 'edge',
       style: {
-        label: 'data(type)',
-        'font-size': '8.5px',
-        'font-weight': 600,
-        'min-zoomed-font-size': 11,
-        color: isDark ? '#94a3b8' : '#64748b',
-        'text-background-color': isDark ? '#0b1019' : '#fafbfd',
-        'text-background-opacity': 0.9,
-        'text-background-padding': '2px',
-        width: 1.25,
-        opacity: 0.48,
+        width: 1.15,
+        opacity: 0.42,
         'line-color': isDark ? '#475569' : '#94a3b8',
         'target-arrow-color': isDark ? '#64748b' : '#94a3b8',
         'target-arrow-shape': 'triangle',
         'curve-style': 'bezier',
-        'arrow-scale': 0.7,
+        'arrow-scale': 0.65,
       },
     },
     {
@@ -231,11 +235,17 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
       },
     },
     {
-      selector: 'edge:selected',
+      selector: 'edge.hovered-edge, edge:selected',
       style: {
+        label: 'data(type)',
+        'font-size': '8.5px',
+        'font-weight': 600,
+        color: isDark ? '#e2e8f0' : '#0f172a',
+        'text-outline-color': isDark ? '#0b1019' : '#fafbfd',
+        'text-outline-width': 2,
         'line-color': isDark ? '#818cf8' : '#4f46e5',
         'target-arrow-color': isDark ? '#818cf8' : '#4f46e5',
-        width: 3,
+        width: 2.6,
         opacity: 1,
         'z-index': 999,
       },
@@ -431,8 +441,8 @@ export function GraphCanvas({
     const cy = cytoscape({
       container: containerRef.current,
       wheelSensitivity: 0.25,
-      minZoom: 0.02,
-      maxZoom: 16,
+      minZoom: 0.04,
+      maxZoom: 4.5,
       style: buildCytoscapeStyles(theme),
     });
 
@@ -478,6 +488,7 @@ export function GraphCanvas({
     });
 
     cy.on('mouseover', 'edge', (evt) => {
+      evt.target.addClass('hovered-edge');
       const e = edgesMapRef.current.get(evt.target.id());
       if (!e) return;
       const srcLbl = nodesMapRef.current.get(e.source)?.label ?? e.source;
@@ -492,7 +503,8 @@ export function GraphCanvas({
       });
     });
 
-    cy.on('mouseout', 'edge', () => {
+    cy.on('mouseout', 'edge', (evt) => {
+      evt.target.removeClass('hovered-edge');
       setHoveredInfo(null);
     });
 
@@ -581,7 +593,7 @@ export function GraphCanvas({
           classes.push('dimmed');
         }
 
-        const shortLabel = n.label.length > 26 ? `${n.label.slice(0, 23)}...` : n.label;
+        const shortLabel = formatNodeDisplayLabel(n.label);
         const parent = nodeParents.get(n.id);
         return {
           data: {
@@ -631,29 +643,34 @@ export function GraphCanvas({
             : layoutMode;
       const layoutOptions =
         effectiveLayout === 'dagre'
-          ? { name: 'dagre', rankDir: 'LR', nodeSep: 52, rankSep: 108, animate: false }
+          ? { name: 'dagre', rankDir: 'LR', nodeSep: 70, rankSep: 140, edgeSep: 25, animate: false }
           : effectiveLayout === 'fcose'
             ? {
                 name: 'fcose',
                 quality: 'default',
                 animate: false,
                 randomize: true,
-                nodeRepulsion: 7500,
-                idealEdgeLength: 105,
-                nodeSeparation: 75,
-                gravity: 0.25,
-                padding: 36,
+                nodeRepulsion: 18000,
+                idealEdgeLength: 145,
+                nodeSeparation: 115,
+                edgeElasticity: 0.35,
+                numIter: 2500,
+                tile: true,
+                tilingPaddingVertical: 40,
+                tilingPaddingHorizontal: 60,
+                gravity: 0.18,
+                padding: 48,
               }
             : effectiveLayout === 'concentric'
-              ? { name: 'concentric', minNodeSpacing: 34, animate: false, padding: 28, avoidOverlap: true }
+              ? { name: 'concentric', minNodeSpacing: 56, animate: false, padding: 36, avoidOverlap: true }
               : {
                   name: 'cose',
                   animate: false,
-                  nodeRepulsion: 5500,
-                  idealEdgeLength: 75,
-                  gravity: 1.8,
-                  nodeOverlap: 18,
-                  padding: 28,
+                  nodeRepulsion: 16000,
+                  idealEdgeLength: 130,
+                  gravity: 1.1,
+                  nodeOverlap: 42,
+                  padding: 36,
                 };
 
       cy.layout(layoutOptions as cytoscape.LayoutOptions).run();
