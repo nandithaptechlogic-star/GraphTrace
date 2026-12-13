@@ -1011,4 +1011,104 @@ describe('CogniVex App UI & State Regression Suite', () => {
     fireEvent.click(screen.getByRole('button', { name: /Analyze Folder/i }));
     await waitFor(() => expect(ingestFilesSpy).toHaveBeenCalledWith([srcFile], undefined, undefined, 'folder'));
   });
+
+  it('supports drag-and-drop directory upload on Local Folder and paste/drop on ZIP Archive', async () => {
+    const ingestFilesSpy = vi.spyOn(api, 'ingestFiles').mockResolvedValue({
+      origin: 'folder',
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+      results: [{ file: 'my-local-repo/main.py', status: 'ok' }],
+    });
+    const submitZipSpy = vi.spyOn(api, 'submitZipJob').mockResolvedValue({
+      jobId: 'job-zip-1',
+      origin: 'zip',
+      projectName: 'ARCHIVE_PROJ',
+      createdBy: 'admin',
+      status: 'completed',
+      stage: 'done',
+      discoveredFiles: 1,
+      processedFiles: 1,
+      succeededFiles: 1,
+      failedFiles: 0,
+      skippedFiles: 0,
+      percent: 100,
+      cancelRequested: false,
+      result: { origin: 'zip', processed: 1, succeeded: 1, failed: 0, results: [{ file: 'app.py', status: 'ok' }] },
+    });
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /Ingest Project/i }));
+
+    // Drag-and-drop directory entry onto Local Folder dropzone
+    fireEvent.click(screen.getByRole('tab', { name: /Local Folder/i }));
+    const pyFile = new File(['def hello(): return 1'], 'main.py', { type: 'text/plain' });
+    const mockDirEntry = {
+      isFile: false,
+      isDirectory: true,
+      name: 'my-local-repo',
+      createReader: () => {
+        let called = false;
+        return {
+          readEntries: (cb: (entries: unknown[]) => void) => {
+            if (called) {
+              cb([]);
+              return;
+            }
+            called = true;
+            cb([
+              {
+                isFile: true,
+                isDirectory: false,
+                name: 'main.py',
+                file: (ok: (f: File) => void) => ok(pyFile),
+              },
+              {
+                isFile: false,
+                isDirectory: true,
+                name: 'node_modules',
+                createReader: () => ({ readEntries: (cb2: (e: unknown[]) => void) => cb2([]) }),
+              },
+            ]);
+          },
+        };
+      },
+    };
+
+    const folderZone = screen.getByTestId('folder-dropzone');
+    fireEvent.drop(folderZone, {
+      dataTransfer: {
+        items: [{ webkitGetAsEntry: () => mockDirEntry }],
+        files: [pyFile],
+      },
+    });
+
+    await waitFor(() => expect(screen.getByText(/1 source file\(s\) ready/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Upload & Analyze Folder/i }));
+    await waitFor(() =>
+      expect(ingestFilesSpy).toHaveBeenCalledWith(
+        [{ file: pyFile, relativePath: 'my-local-repo/main.py' }],
+        undefined,
+        undefined,
+        'folder',
+      ),
+    );
+
+    // Switch to ZIP Archive and paste a .zip file via Ctrl+V
+    fireEvent.click(screen.getByRole('tab', { name: /ZIP Archive/i }));
+    const zipArchive = new File(['PK\x03\x04test'], 'repo-bundle.zip', { type: 'application/zip' });
+    const dialog = screen.getByRole('dialog');
+    fireEvent.paste(dialog, {
+      clipboardData: {
+        items: [],
+        files: [zipArchive],
+        getData: () => '',
+      },
+    });
+
+    await waitFor(() => expect(screen.getByText('repo-bundle.zip')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Upload & Extract ZIP/i }));
+    await waitFor(() => expect(submitZipSpy).toHaveBeenCalledWith(zipArchive, undefined, undefined));
+  });
 });

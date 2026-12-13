@@ -4,6 +4,7 @@ import {
   Archive,
   CheckCircle2,
   ChevronDown,
+  ClipboardPaste,
   Database,
   FileCode2,
   FolderOpen,
@@ -22,6 +23,21 @@ interface IngestModalProps {
 }
 
 type IngestTab = 'github' | 'zip' | 'folder' | 'files' | 'mariadb';
+
+interface CollectedFile {
+  file: File;
+  relativePath: string;
+}
+
+interface FsEntry {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  file: (success: (file: File) => void, err?: (e: unknown) => void) => void;
+  createReader: () => {
+    readEntries: (success: (entries: FsEntry[]) => void, err?: (e: unknown) => void) => void;
+  };
+}
 
 const IGNORED_FOLDER_SEGMENTS = new Set([
   '.git',
@@ -42,10 +58,10 @@ const IGNORED_FOLDER_SEGMENTS = new Set([
 
 const SUPPORTED_EXT_RE = /\.(cbl|cob|cpy|sql|ddl|py|js|jsx|ts|tsx|html|htm|rs)$/i;
 const MANIFEST_RE = /^(package\.json|cargo\.toml)$/i;
+const WINDOWS_OR_POSIX_PATH_RE = /^(?:[A-Za-z]:\\|\\\\|\/(?:Users|home|var|tmp|opt|mnt)\b)/;
 
-function isSupportedFolderFile(file: File): boolean {
-  const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-  const segments = rel.replace(/\\/g, '/').split('/');
+function isSupportedEntry(file: File, relPath: string): boolean {
+  const segments = relPath.replace(/\\/g, '/').split('/');
   if (segments.slice(0, -1).some((seg) => IGNORED_FOLDER_SEGMENTS.has(seg))) {
     return false;
   }
@@ -59,11 +75,74 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+async function readAllDirEntries(entry: FsEntry): Promise<FsEntry[]> {
+  const reader = entry.createReader();
+  const out: FsEntry[] = [];
+  // DirectoryReader returns batches of up to ~100 entries; loop until empty.
+  while (true) {
+    const batch = await new Promise<FsEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+    if (!batch || batch.length === 0) break;
+    out.push(...batch);
+  }
+  return out;
+}
+
+async function walkFsEntry(entry: FsEntry, prefix = ''): Promise<CollectedFile[]> {
+  const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+  if (entry.isDirectory) {
+    if (IGNORED_FOLDER_SEGMENTS.has(entry.name)) return [];
+    const children = await readAllDirEntries(entry);
+    const nested = await Promise.all(children.map((child) => walkFsEntry(child, rel)));
+    return nested.flat();
+  }
+  if (entry.isFile) {
+    const file = await new Promise<File>((resolve, reject) => entry.file(resolve, reject));
+    return [{ file, relativePath: rel }];
+  }
+  return [];
+}
+
+async function collectFromDataTransfer(dt: DataTransfer): Promise<CollectedFile[]> {
+  const items = Array.from(dt.items ?? []);
+  const entries: FsEntry[] = [];
+  for (const item of items) {
+    const maybeEntry = (item as DataTransferItem & { webkitGetAsEntry?: () => unknown }).webkitGetAsEntry?.();
+    if (maybeEntry && typeof maybeEntry === 'object') {
+      entries.push(maybeEntry as unknown as FsEntry);
+    }
+  }
+
+  if (entries.length > 0) {
+    const walked = await Promise.all(entries.map((entry) => walkFsEntry(entry)));
+    return walked.flat();
+  }
+
+  return Array.from(dt.files ?? []).map((file) => {
+    const webkitRel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+    return {
+      file,
+      relativePath: webkitRel && webkitRel.length > 0 ? webkitRel : file.name,
+    };
+  });
+}
+
+function inferSnippetFilename(text: string): string {
+  const trimmed = text.trim();
+  if (/IDENTIFICATION\s+DIVISION|PROGRAM-ID\./i.test(trimmed)) return 'pasted_program.cbl';
+  if (/\b(CREATE\s+TABLE|ALTER\s+TABLE|CREATE\s+VIEW|SELECT\s+.+\s+FROM)\b/i.test(trimmed)) return 'pasted_schema.sql';
+  if (/(^|\n)\s*(def |class |from .+ import |import )/.test(trimmed)) return 'pasted_module.py';
+  return 'pasted_module.ts';
+}
+
 export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProps) {
   const [tab, setTab] = useState<IngestTab>('github');
-  const [files, setFiles] = useState<FileList | null>(null);
-  const [folderFiles, setFolderFiles] = useState<FileList | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [folderItems, setFolderItems] = useState<CollectedFile[]>([]);
   const [zipFile, setZipFile] = useState<File | null>(null);
+  const [zipSourceHint, setZipSourceHint] = useState<string>('');
+  const [folderSourceHint, setFolderSourceHint] = useState<string>('');
+  const [isDragging, setIsDragging] = useState(false);
+
   const [repoUrl, setRepoUrl] = useState('');
   const [branch, setBranch] = useState('');
   const [githubToken, setGithubToken] = useState('');
@@ -81,18 +160,17 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
   const [report, setReport] = useState<IngestResponse | null>(null);
 
   const folderSummary = useMemo(() => {
-    if (!folderFiles || folderFiles.length === 0) return null;
-    const all = Array.from(folderFiles);
-    const valid = all.filter(isSupportedFolderFile);
-    const firstPath = (all[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
-    const rootName = firstPath.split('/')[0] || 'Selected folder';
+    if (folderItems.length === 0) return null;
+    const valid = folderItems.filter((item) => isSupportedEntry(item.file, item.relativePath));
+    const firstPath = folderItems[0].relativePath || folderItems[0].file.name;
+    const rootName = firstPath.includes('/') ? firstPath.split('/')[0] : 'Local folder selection';
     return {
       rootName,
-      total: all.length,
+      total: folderItems.length,
       valid,
-      skipped: all.length - valid.length,
+      skipped: folderItems.length - valid.length,
     };
-  }, [folderFiles]);
+  }, [folderItems]);
 
   useEffect(() => {
     if (!activeJob || (activeJob.status !== 'queued' && activeJob.status !== 'running')) return;
@@ -136,12 +214,123 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
   const switchTab = (next: IngestTab) => {
     setTab(next);
     setError(null);
+    setIsDragging(false);
+  };
+
+  const applyZipCandidate = (file: File | undefined | null, sourceLabel: string) => {
+    if (!file) return;
+    const isZip = file.name.toLowerCase().endsWith('.zip') || file.type === 'application/zip' || file.type === 'application/x-zip-compressed';
+    if (!isZip) {
+      setError(`Expected a .zip archive, but received "${file.name}".`);
+      return;
+    }
+    setError(null);
+    setZipFile(file);
+    setZipSourceHint(sourceLabel);
+  };
+
+  const applyFolderCandidates = (items: CollectedFile[], sourceLabel: string) => {
+    if (items.length === 0) {
+      setError('No files were found in the dropped or pasted folder.');
+      return;
+    }
+    setError(null);
+    setFolderItems(items);
+    setFolderSourceHint(sourceLabel);
+  };
+
+  const handleFolderInput = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const collected = Array.from(fileList).map((file) => {
+      const webkitRel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      return {
+        file,
+        relativePath: webkitRel && webkitRel.length > 0 ? webkitRel : file.name,
+      };
+    });
+    applyFolderCandidates(collected, 'Selected via folder picker');
+  };
+
+  const handleDropZone = async (e: React.DragEvent, targetTab: 'zip' | 'folder' | 'files') => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+
+    if (targetTab === 'zip') {
+      const files = Array.from(e.dataTransfer.files ?? []);
+      if (files.length === 0) {
+        setError('Drop a .zip archive file here.');
+        return;
+      }
+      applyZipCandidate(files[0], 'Dropped archive');
+      return;
+    }
+
+    const collected = await collectFromDataTransfer(e.dataTransfer);
+    if (targetTab === 'folder') {
+      applyFolderCandidates(collected, 'Dropped folder / files');
+    } else {
+      if (collected.length === 0) {
+        setError('Drop one or more source or SQL files.');
+        return;
+      }
+      setError(null);
+      setSelectedFiles(collected.map((c) => c.file));
+    }
+  };
+
+  const handleModalPaste = async (e: React.ClipboardEvent) => {
+    const activeTag = (e.target as HTMLElement | null)?.tagName;
+    if (activeTag === 'INPUT' && (e.target as HTMLInputElement).type !== 'file') return;
+    if (activeTag === 'TEXTAREA') return;
+    if (tab !== 'zip' && tab !== 'folder' && tab !== 'files') return;
+
+    const dt = e.clipboardData;
+    if (!dt) return;
+
+    const collected = await collectFromDataTransfer(dt);
+    if (collected.length > 0) {
+      e.preventDefault();
+      if (tab === 'zip') {
+        applyZipCandidate(collected[0].file, 'Pasted from clipboard');
+      } else if (tab === 'folder') {
+        applyFolderCandidates(collected, 'Pasted from clipboard');
+      } else {
+        setError(null);
+        setSelectedFiles(collected.map((c) => c.file));
+      }
+      return;
+    }
+
+    const pastedText = dt.getData('text/plain')?.trim() ?? '';
+    if (!pastedText) return;
+
+    e.preventDefault();
+    if (WINDOWS_OR_POSIX_PATH_RE.test(pastedText)) {
+      setError(
+        'Browser security blocks reading paths from plain text. Drag and drop the file/folder here, use Ctrl+C directly on the file icon in Explorer, or click to upload.',
+      );
+      return;
+    }
+
+    if (tab === 'files') {
+      const inferredName = inferSnippetFilename(pastedText);
+      const snippetFile = new File([pastedText], inferredName, { type: 'text/plain' });
+      setError(null);
+      setSelectedFiles([snippetFile]);
+    } else {
+      setError(
+        tab === 'zip'
+          ? 'Clipboard contains text instead of a .zip file. Copy a .zip file, drag and drop it, or click to upload.'
+          : 'Clipboard contains text instead of a folder or files. Drag and drop your project folder or click to browse.',
+      );
+    }
   };
 
   const handleFilesUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!files || files.length === 0) {
-      setError('Choose one or more source or SQL files.');
+    if (selectedFiles.length === 0) {
+      setError('Choose, drop, or paste one or more source or SQL files.');
       return;
     }
     setLoading(true);
@@ -149,7 +338,7 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
     setReport(null);
     try {
       const res = await api.ingestFiles(
-        files,
+        selectedFiles,
         systemName.trim() || undefined,
         ingestKey.trim() || undefined,
         'upload',
@@ -166,7 +355,7 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
   const handleFolderUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!folderSummary || folderSummary.total === 0) {
-      setError('Select a local project folder.');
+      setError('Drop, paste, or select a local project folder.');
       return;
     }
     if (folderSummary.valid.length === 0) {
@@ -177,8 +366,15 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
     setError(null);
     setReport(null);
     try {
+      const payload = folderSummary.valid.map((item) => {
+        const nativeRel = (item.file as File & { webkitRelativePath?: string }).webkitRelativePath;
+        if (nativeRel && nativeRel === item.relativePath) {
+          return item.file;
+        }
+        return { file: item.file, relativePath: item.relativePath };
+      });
       const res = await api.ingestFiles(
-        folderSummary.valid,
+        payload,
         systemName.trim() || undefined,
         ingestKey.trim() || undefined,
         'folder',
@@ -195,7 +391,7 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
   const handleZipUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!zipFile) {
-      setError('Select a .zip archive to extract and analyze.');
+      setError('Drop, paste, or select a .zip archive.');
       return;
     }
     setLoading(true);
@@ -365,7 +561,14 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card ingest-modal-card" role="dialog" aria-modal="true" aria-labelledby="ingest-modal-title">
+      <div
+        className="modal-card ingest-modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ingest-modal-title"
+        onPaste={(e) => void handleModalPaste(e)}
+        tabIndex={-1}
+      >
         <div className="modal-header">
           <div>
             <h2 id="ingest-modal-title">Ingest Project</h2>
@@ -447,69 +650,139 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
 
         {tab === 'folder' && (
           <form onSubmit={handleFolderUpload} className="ingest-section">
-            <label className="file-dropzone">
+            <label
+              className={`file-dropzone ${isDragging ? 'is-dragging' : ''}`}
+              data-testid="folder-dropzone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => void handleDropZone(e, 'folder')}
+            >
               <FolderOpen size={18} />
               <div>
-                <strong>{folderSummary ? folderSummary.rootName : 'Choose a local project folder'}</strong>
+                <strong>{folderSummary ? folderSummary.rootName : 'Drop folder here, click to upload, or Ctrl+V'}</strong>
                 <span>
                   {folderSummary
-                    ? `${folderSummary.valid.length} source file(s) ready${folderSummary.skipped > 0 ? ` • ${folderSummary.skipped} non-source skipped` : ''}`
-                    : 'Reads files locally and ignores node_modules, .git, and build folders'}
+                    ? `${folderSummary.valid.length} source file(s) ready${folderSummary.skipped > 0 ? ` • ${folderSummary.skipped} non-source skipped` : ''}${folderSourceHint ? ` (${folderSourceHint})` : ''}`
+                    : 'Supports drag & drop, Ctrl+V pasted files, or folder upload (ignores node_modules, .git, dist)'}
                 </span>
               </div>
+              <span className="dropzone-action-pill">Browse</span>
               <input
                 type="file"
                 multiple
                 // Non-standard browser attribute supported by Chromium/Edge/Firefox for directory upload
                 {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
-                onChange={(e) => setFolderFiles(e.target.files)}
+                onChange={(e) => handleFolderInput(e.target.files)}
               />
             </label>
+            {folderSummary && (
+              <div className="dropzone-meta-row">
+                <span className="muted-tag">
+                  <ClipboardPaste size={11} /> Ready to upload {folderSummary.valid.length} file(s)
+                </span>
+                <button
+                  type="button"
+                  className="nav-text-link"
+                  onClick={() => {
+                    setFolderItems([]);
+                    setFolderSourceHint('');
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+            )}
             {renderAdvanced()}
             <button type="submit" className="btn-primary-sm ingest-submit-btn" disabled={loading}>
-              <FolderOpen size={14} /> {loading ? 'Scanning & Analyzing...' : 'Analyze Folder'}
+              <FolderOpen size={14} /> {loading ? 'Uploading & Analyzing...' : 'Upload & Analyze Folder'}
             </button>
           </form>
         )}
 
         {tab === 'zip' && (
           <form onSubmit={handleZipUpload} className="ingest-section">
-            <label className="file-dropzone">
+            <label
+              className={`file-dropzone ${isDragging ? 'is-dragging' : ''}`}
+              data-testid="zip-dropzone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => void handleDropZone(e, 'zip')}
+            >
               <Archive size={18} />
               <div>
-                <strong>{zipFile ? zipFile.name : 'Choose a .zip archive'}</strong>
+                <strong>{zipFile ? zipFile.name : 'Drop .zip archive, click to upload, or Ctrl+V'}</strong>
                 <span>
-                  {zipFile ? `${formatFileSize(zipFile.size)} selected` : 'Max 25 MB compressed archive'}
+                  {zipFile
+                    ? `${formatFileSize(zipFile.size)}${zipSourceHint ? ` • ${zipSourceHint}` : ''}`
+                    : 'Drag & drop a .zip file, paste copied file (Ctrl+V), or browse (max 25 MB)'}
                 </span>
               </div>
+              <span className="dropzone-action-pill">Browse</span>
               <input
                 type="file"
                 accept=".zip"
-                onChange={(e) => setZipFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => applyZipCandidate(e.target.files?.[0] ?? null, 'Selected via upload picker')}
               />
             </label>
+            {zipFile && (
+              <div className="dropzone-meta-row">
+                <span className="muted-tag">{zipFile.name} ({formatFileSize(zipFile.size)})</span>
+                <button
+                  type="button"
+                  className="nav-text-link"
+                  onClick={() => {
+                    setZipFile(null);
+                    setZipSourceHint('');
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+            )}
             {renderAdvanced()}
             <button type="submit" className="btn-primary-sm ingest-submit-btn" disabled={loading}>
-              <Archive size={14} /> {loading ? 'Extracting & Analyzing...' : 'Extract & Analyze'}
+              <Archive size={14} /> {loading ? 'Extracting & Analyzing...' : 'Upload & Extract ZIP'}
             </button>
           </form>
         )}
 
         {tab === 'files' && (
           <form onSubmit={handleFilesUpload} className="ingest-section">
-            <label className="file-dropzone">
+            <label
+              className={`file-dropzone ${isDragging ? 'is-dragging' : ''}`}
+              data-testid="files-dropzone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => void handleDropZone(e, 'files')}
+            >
               <UploadCloud size={18} />
               <div>
                 <strong>
-                  {files && files.length > 0 ? `${files.length} file(s) selected` : 'Choose source or SQL files'}
+                  {selectedFiles.length > 0
+                    ? `${selectedFiles.length} file(s) ready`
+                    : 'Drop source/SQL files, click to upload, or Ctrl+V code'}
                 </strong>
-                <span>.py, .js, .jsx, .ts, .tsx, .rs, .sql, .ddl, .cbl, .cob, .cpy</span>
+                <span>
+                  {selectedFiles.length > 0
+                    ? selectedFiles.slice(0, 3).map((f) => f.name).join(', ') + (selectedFiles.length > 3 ? ` +${selectedFiles.length - 3}` : '')
+                    : 'Supports .py, .js, .jsx, .ts, .tsx, .rs, .sql, .ddl, .cbl, .cob, .cpy or pasted code'}
+                </span>
               </div>
+              <span className="dropzone-action-pill">Browse</span>
               <input
                 type="file"
                 multiple
                 accept=".cbl,.cob,.cpy,.sql,.ddl,.py,.js,.jsx,.ts,.tsx,.html,.htm,.rs,.toml,.json"
-                onChange={(e) => setFiles(e.target.files)}
+                onChange={(e) => setSelectedFiles(Array.from(e.target.files ?? []))}
               />
             </label>
             {renderAdvanced()}

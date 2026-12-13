@@ -1281,7 +1281,8 @@ button:disabled {
   transition: border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out);
 }
 
-.file-dropzone:hover {
+.file-dropzone:hover,
+.file-dropzone.is-dragging {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
@@ -1292,6 +1293,7 @@ button:disabled {
 }
 
 .file-dropzone > div {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1308,6 +1310,24 @@ button:disabled {
 .file-dropzone span {
   font-size: 11.5px;
   color: var(--muted);
+}
+
+.dropzone-action-pill {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink) !important;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.dropzone-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .file-dropzone input[type='file'] {

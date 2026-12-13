@@ -191,16 +191,19 @@ export const api = {
     );
   },
   ingestFiles: (
-    files: FileList | File[],
+    files: FileList | Array<File | { file: File; relativePath?: string }>,
     systemName?: string,
     ingestKey?: string,
     origin: 'upload' | 'folder' = 'upload',
   ) => {
     const form = new FormData();
-    Array.from(files).forEach((f) => {
-      form.append('files', f);
-      const webkitRel = (f as File & { webkitRelativePath?: string }).webkitRelativePath;
-      form.append('relative_paths', webkitRel && webkitRel.length > 0 ? webkitRel : f.name);
+    Array.from(files).forEach((entry) => {
+      const file = entry instanceof File ? entry : entry.file;
+      const customRel = entry instanceof File ? undefined : entry.relativePath;
+      form.append('files', file);
+      const webkitRel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      const resolvedRel = customRel && customRel.length > 0 ? customRel : webkitRel && webkitRel.length > 0 ? webkitRel : file.name;
+      form.append('relative_paths', resolvedRel);
     });
     if (systemName) form.append('system_name', systemName);
     form.append('origin', origin);
