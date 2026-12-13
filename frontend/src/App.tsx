@@ -4,7 +4,6 @@ import {
   Bot,
   Database,
   Info,
-  Lock,
   Mic,
   MicOff,
   Moon,
@@ -19,6 +18,7 @@ import { AdminModal } from './components/AdminModal';
 import { AuthModal } from './components/AuthModal';
 import { GraphCanvas, type GroupMode, type LayoutMode, type ThemeMode } from './components/GraphCanvas';
 import { IngestModal } from './components/IngestModal';
+import { AboutTeamModal, LandingPage } from './components/LandingPage';
 import { Neo4jStatusModal } from './components/Neo4jStatusModal';
 import { RightInspector, type InspectorTab } from './components/RightInspector';
 import { SidebarControls } from './components/SidebarControls';
@@ -105,6 +105,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const attr = document.documentElement.dataset.theme;
     return attr === 'dark' ? 'dark' : 'light';
@@ -661,6 +662,30 @@ export default function App() {
     }
   };
 
+  if (!authReady && !currentUser) {
+    return (
+      <div className="landing-shell" style={{ display: 'grid', placeItems: 'center' }}>
+        <div className="muted-box">Checking session...</div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <LandingPage
+        health={health}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        demoViewerEnabled={Boolean(health?.demoViewerEnabled)}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          setGraphError(null);
+          setAuthModalOpen(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -749,6 +774,14 @@ export default function App() {
               <Users size={14} /> Admin
             </button>
           )}
+          <button
+            type="button"
+            className="btn-secondary-sm"
+            onClick={() => setAboutModalOpen(true)}
+            title="Project overview, role guide & Team CogniVex"
+          >
+            <Info size={14} /> About
+          </button>
           <button
             type="button"
             className="btn-secondary-sm"
@@ -889,23 +922,7 @@ export default function App() {
             truncated={truncated}
           />
 
-          {authReady && !currentUser && (
-            <div className="empty-overlay">
-              <div className="empty-card">
-                <h3>Authentication Required</h3>
-                <p className="muted-text">
-                  Sign in with your CogniVex role account to explore the live Neo4j knowledge graph, run impact analysis, or ingest source repositories.
-                </p>
-                <div className="action-row" style={{ justifyContent: 'center', marginTop: 12 }}>
-                  <button type="button" className="btn-primary-sm" onClick={() => setAuthModalOpen(true)}>
-                    <Lock size={14} /> Sign In to CogniVex
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {!graphLoading && currentUser && stats?.isEmpty && (
+          {!graphLoading && stats?.isEmpty && (
             <div className="empty-overlay">
               <div className="empty-card">
                 <h3>Knowledge Graph Is Empty</h3>
@@ -1067,6 +1084,8 @@ export default function App() {
           onClose={() => setAdminModalOpen(false)}
         />
       )}
+
+      <AboutTeamModal open={aboutModalOpen} onClose={() => setAboutModalOpen(false)} />
     </div>
   );
 }
