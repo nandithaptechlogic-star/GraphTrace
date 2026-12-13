@@ -6,6 +6,7 @@ import type { AuthUser } from '../types/graph';
 interface AuthModalProps {
   open: boolean;
   user: AuthUser | null;
+  demoViewerEnabled?: boolean;
   onClose: () => void;
   onAuthenticated: (user: AuthUser) => void;
   onSignedOut: () => void;
@@ -14,6 +15,7 @@ interface AuthModalProps {
 export function AuthModal({
   open,
   user,
+  demoViewerEnabled = false,
   onClose,
   onAuthenticated,
   onSignedOut,
@@ -55,6 +57,21 @@ export function AuthModal({
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDemoViewer = async () => {
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.demoLogin();
+      onAuthenticated(res.user);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Demo viewer sign-in failed');
     } finally {
       setLoading(false);
     }
@@ -145,6 +162,16 @@ export function AuthModal({
             <button type="submit" className="btn-primary-sm" disabled={loading}>
               <LogIn size={14} /> {loading ? 'Authenticating...' : 'Sign In'}
             </button>
+            {demoViewerEnabled && (
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                disabled={loading}
+                onClick={() => void handleDemoViewer()}
+              >
+                <UserCheck size={14} /> Explore Read-Only (Viewer Demo)
+              </button>
+            )}
           </form>
         ) : (
           <div className="stack-md">

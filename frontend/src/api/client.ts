@@ -294,6 +294,11 @@ export const api = {
     setAuthToken(res.accessToken);
     return res;
   },
+  demoLogin: async (): Promise<LoginResponse> => {
+    const res = await requestJson<LoginResponse>('/api/auth/demo', { method: 'POST' });
+    setAuthToken(res.accessToken);
+    return res;
+  },
   logout: async () => {
     try {
       return await requestJson<{ status: string; username: string }>('/api/auth/logout', {

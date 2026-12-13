@@ -956,6 +956,7 @@ export default function App() {
       <AuthModal
         open={authModalOpen}
         user={currentUser}
+        demoViewerEnabled={Boolean(health?.demoViewerEnabled)}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={(user) => {
           setCurrentUser(user);

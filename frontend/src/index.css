@@ -445,6 +445,14 @@ textarea {
   flex-wrap: wrap;
 }
 
+.cy-stage-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 360px;
+}
+
 .cy-container {
   flex: 1;
   width: 100%;
@@ -452,6 +460,43 @@ textarea {
   background: var(--canvas-bg);
   touch-action: none;
   overscroll-behavior: contain;
+}
+
+.cy-minimap-box {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 8;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  opacity: 0.94;
+  box-shadow: var(--shadow-sm);
+  padding: 4px 6px 6px;
+}
+
+.cy-minimap-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.cy-minimap-canvas {
+  display: block;
+  width: 164px;
+  height: 96px;
+  border-radius: 5px;
+  background: var(--canvas-bg);
+  cursor: crosshair;
+}
+
+.icon-btn.active-chip {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 
 .canvas-banner {

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     auth_bootstrap_viewer_password: str = "Viewer#Cognivex26"
     auth_bootstrap_operator_password: str = "Operator#Cognivex26"
     auth_bootstrap_admin_password: str = "Admin#Cognivex26"
+    auth_demo_viewer_enabled: bool = True
 
     cobol_parser_jar: str = str(BACKEND_ROOT.parent / "parser" / "target" / "cognivex-cobol-parser.jar")
     cobol_max_file_bytes: int = Field(default=1_048_576, ge=1024, le=10_485_760)

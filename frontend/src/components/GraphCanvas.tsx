@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import cytoscape, { type Core, type ElementDefinition } from 'cytoscape';
 // @ts-expect-error cytoscape-dagre has no bundled TS declarations
 import dagre from 'cytoscape-dagre';
-import { Download, Expand, Maximize2, Minimize2, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+// @ts-expect-error cytoscape-fcose has no bundled TS declarations
+import fcose from 'cytoscape-fcose';
+import { Download, Expand, Map as MapIcon, Maximize2, Minimize2, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { GraphEdge, GraphNode, GroupClusterItem } from '../types/graph';
 import {
   buildGraphSvgString,
@@ -12,8 +14,9 @@ import {
 } from '../utils/exportSvg';
 
 cytoscape.use(dagre);
+cytoscape.use(fcose);
 
-export type LayoutMode = 'dagre' | 'cose' | 'concentric';
+export type LayoutMode = 'dagre' | 'fcose' | 'cose' | 'concentric';
 export type GroupMode = 'none' | 'system' | 'program';
 export type { ThemeMode };
 
@@ -255,14 +258,106 @@ export function GraphCanvas({
 
   const [zoomPercent, setZoomPercent] = useState(100);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
+  const [showMinimap, setShowMinimap] = useState(true);
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapBoundsRef = useRef<{ minX: number; minY: number; scale: number; padX: number; padY: number } | null>(
+    null,
+  );
   const themeRef = useRef<ThemeMode>(theme);
   themeRef.current = theme;
+
+  const drawMinimap = useCallback(() => {
+    const canvas = minimapRef.current;
+    const cy = cyRef.current;
+    if (!canvas || !cy || !showMinimap) return;
+    const ctx = canvas.getContext?.('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const nodesCol = cy.nodes().filter((n) => !(n as cytoscape.NodeSingular).isParent());
+    if (nodesCol.length === 0) return;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const coords: Array<{ id: string; x: number; y: number; bg: string }> = [];
+    nodesCol.forEach((item) => {
+      const n = item as cytoscape.NodeSingular;
+      const pos = n.position();
+      if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return;
+      minX = Math.min(minX, pos.x);
+      minY = Math.min(minY, pos.y);
+      maxX = Math.max(maxX, pos.x);
+      maxY = Math.max(maxY, pos.y);
+      coords.push({ id: n.id(), x: pos.x, y: pos.y, bg: String(n.data('bg') || '#64748b') });
+    });
+    if (coords.length === 0) return;
+
+    const spanX = Math.max(120, maxX - minX + 80);
+    const spanY = Math.max(90, maxY - minY + 80);
+    const scale = Math.min((w - 14) / spanX, (h - 14) / spanY);
+    const padX = (w - spanX * scale) / 2;
+    const padY = (h - spanY * scale) / 2;
+    const normMinX = minX - 40;
+    const normMinY = minY - 40;
+    minimapBoundsRef.current = { minX: normMinX, minY: normMinY, scale, padX, padY };
+
+    const mapX = (x: number) => padX + (x - normMinX) * scale;
+    const mapY = (y: number) => padY + (y - normMinY) * scale;
+
+    const isDark = themeRef.current === 'dark';
+    ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(100, 116, 139, 0.28)';
+    ctx.lineWidth = 0.8;
+    const coordMap = new Map(coords.map((c) => [c.id, c]));
+    cy.edges().forEach((item) => {
+      const e = item as cytoscape.EdgeSingular;
+      const s = coordMap.get(e.source().id());
+      const t = coordMap.get(e.target().id());
+      if (s && t) {
+        ctx.beginPath();
+        ctx.moveTo(mapX(s.x), mapY(s.y));
+        ctx.lineTo(mapX(t.x), mapY(t.y));
+        ctx.stroke();
+      }
+    });
+
+    coords.forEach((c) => {
+      ctx.fillStyle = c.bg;
+      ctx.beginPath();
+      ctx.arc(mapX(c.x), mapY(c.y), coords.length > 80 ? 2 : 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    const extentFn = (cy as unknown as { extent?: () => { x1: number; y1: number; x2: number; y2: number } }).extent;
+    if (typeof extentFn === 'function') {
+      const ext = extentFn.call(cy);
+      if (ext && Number.isFinite(ext.x1)) {
+        const vx1 = Math.max(1, mapX(ext.x1));
+        const vy1 = Math.max(1, mapY(ext.y1));
+        const vx2 = Math.min(w - 1, mapX(ext.x2));
+        const vy2 = Math.min(h - 1, mapY(ext.y2));
+        ctx.strokeStyle = isDark ? '#ef4444' : '#c81e1e';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(vx1, vy1, Math.max(6, vx2 - vx1), Math.max(6, vy2 - vy1));
+      }
+    }
+  }, [showMinimap]);
 
   useEffect(() => {
     edgesMapRef.current = new Map(edges.map((e) => [e.id, e]));
     nodesMapRef.current = new Map(nodes.map((n) => [n.id, n]));
     setSelectedEdge((prev) => (prev ? edgesMapRef.current.get(prev.id) ?? null : null));
   }, [nodes, edges]);
+
+  const drawMinimapRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    drawMinimapRef.current = drawMinimap;
+  }, [drawMinimap]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -298,6 +393,11 @@ export function GraphCanvas({
 
     cy.on('zoom', () => {
       setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
+      drawMinimapRef.current();
+    });
+
+    cy.on('pan', () => {
+      drawMinimapRef.current();
     });
 
     const observer = new ResizeObserver(() => {
@@ -423,23 +523,35 @@ export function GraphCanvas({
       const layoutOptions =
         effectiveLayout === 'dagre'
           ? { name: 'dagre', rankDir: 'LR', nodeSep: 46, rankSep: 92, animate: false }
-          : effectiveLayout === 'concentric'
-            ? { name: 'concentric', minNodeSpacing: 34, animate: false, padding: 28, avoidOverlap: true }
-            : {
-                name: 'cose',
+          : effectiveLayout === 'fcose'
+            ? {
+                name: 'fcose',
+                quality: 'default',
                 animate: false,
+                randomize: true,
                 nodeRepulsion: 5500,
-                idealEdgeLength: 75,
-                gravity: 1.8,
-                nodeOverlap: 18,
-                padding: 28,
-              };
+                idealEdgeLength: 95,
+                nodeSeparation: 65,
+                padding: 32,
+              }
+            : effectiveLayout === 'concentric'
+              ? { name: 'concentric', minNodeSpacing: 34, animate: false, padding: 28, avoidOverlap: true }
+              : {
+                  name: 'cose',
+                  animate: false,
+                  nodeRepulsion: 5500,
+                  idealEdgeLength: 75,
+                  gravity: 1.8,
+                  nodeOverlap: 18,
+                  padding: 28,
+                };
 
       cy.layout(layoutOptions as cytoscape.LayoutOptions).run();
       cy.fit(undefined, 36);
       setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
+      drawMinimap();
     }
-  }, [nodes, edges, layoutMode, groupMode, serverGroups, clusterMapActive]);
+  }, [nodes, edges, layoutMode, groupMode, serverGroups, clusterMapActive, drawMinimap]);
 
   useEffect(() => {
     const cy = cyRef.current;
@@ -671,6 +783,7 @@ export function GraphCanvas({
             className="select-compact"
           >
             <option value="dagre">Hierarchical (Dagre)</option>
+            <option value="fcose">Smart Force (fCoSE)</option>
             <option value="cose">Force-Directed (COSE)</option>
             <option value="concentric">Concentric</option>
           </select>
@@ -747,6 +860,15 @@ export function GraphCanvas({
             }}
           >
             <RotateCcw size={14} /> Reset
+          </button>
+          <button
+            type="button"
+            className={`icon-btn ${showMinimap ? 'active-chip' : ''}`}
+            title="Toggle graph minimap"
+            aria-label="Toggle graph minimap"
+            onClick={() => setShowMinimap((prev) => !prev)}
+          >
+            <MapIcon size={15} />
           </button>
           <span className="export-group" title="Export visible graph">
             <Download size={13} className="muted-icon" />
@@ -869,7 +991,39 @@ export function GraphCanvas({
         </div>
       )}
 
-      <div ref={containerRef} className="cy-container" />
+      <div className="cy-stage-wrap">
+        <div ref={containerRef} className="cy-container" />
+        {showMinimap && nodes.length > 0 && (
+          <div className="cy-minimap-box" data-testid="graph-minimap">
+            <div className="cy-minimap-label">Minimap</div>
+            <canvas
+              ref={minimapRef}
+              width={164}
+              height={96}
+              className="cy-minimap-canvas"
+              onClick={(e) => {
+                const cy = cyRef.current;
+                const bounds = minimapBoundsRef.current;
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (!cy || !bounds || !rect.width) return;
+                const cx = e.clientX - rect.left;
+                const cyPx = e.clientY - rect.top;
+                const gx = (cx - bounds.padX) / bounds.scale + bounds.minX;
+                const gy = (cyPx - bounds.padY) / bounds.scale + bounds.minY;
+                const z = cy.zoom();
+                const panFn = (cy as unknown as { pan?: (p: { x: number; y: number }) => void }).pan;
+                if (typeof panFn === 'function') {
+                  panFn.call(cy, {
+                    x: cy.width() / 2 - gx * z,
+                    y: cy.height() / 2 - gy * z,
+                  });
+                  drawMinimap();
+                }
+              }}
+            />
+          </div>
+        )}
+      </div>
 
       <div className="canvas-legend">
         {activeLegendTypes.map((type) => (

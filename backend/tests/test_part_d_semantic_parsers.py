@@ -31,6 +31,9 @@ def test_ts_compiler_api_ast_extraction():
                 "  }",
                 "}",
                 "app.get('/api/orders', (req, res) => res.json([]));",
+                "router.route('/api/clients/:id').get(getClient).patch(updateClient);",
+                "const Client = mongoose.model('Client', {});",
+                "export function getClient() { return Client.findById('1'); }",
                 "export function dispatch(handlers: Record<string, Function>, k: string) {",
                 "  return handlers[k]();",
                 "}",
@@ -45,8 +48,19 @@ def test_ts_compiler_api_ast_extraction():
         assert "OrderService.processOrder" in fn_quals
         assert "OrderService.processOrder.validateInner" in fn_quals
         assert "dispatch" in fn_quals
-        assert any(ep["method"] == "GET" and ep["path"] == "/api/orders" for ep in parsed["endpoints"])
+        ep_pairs = {(ep["method"], ep["path"]) for ep in parsed["endpoints"]}
+        assert ("GET", "/api/orders") in ep_pairs
+        assert ("GET", "/api/clients/:id") in ep_pairs
+        assert ("PATCH", "/api/clients/:id") in ep_pairs
+        assert any(s["table"] == "CLIENT" and s["operation"] == "WRITES" for s in parsed["sqlRefs"])
+        assert any(s["table"] == "CLIENT" and s["operation"] == "READS" and s["function"] == "getClient" for s in parsed["sqlRefs"])
         assert len(parsed.get("dynamicCalls") or []) >= 1
+
+        mjs_file = root / "config.mjs"
+        mjs_file.write_text("export function loadEnv() { return {}; }\n", encoding="utf-8")
+        p_mjs = parse_code_artifact(mjs_file, "src/config.mjs")
+        assert p_mjs["status"] == "ok"
+        assert p_mjs["functions"][0]["name"] == "loadEnv"
 
 
 def test_rust_treesitter_ast_extraction():

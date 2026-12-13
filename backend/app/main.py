@@ -80,6 +80,7 @@ def health():
         "neo4j": db_status,
         "ai_provider": settings.ai_provider,
         "authEnabled": True,
+        "demoViewerEnabled": settings.auth_demo_viewer_enabled,
     }
 
 

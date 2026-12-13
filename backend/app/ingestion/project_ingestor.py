@@ -426,16 +426,17 @@ def ingest_github_repo(
             env["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader"
             env["GIT_CONFIG_VALUE_0"] = f"AUTHORIZATION: basic {basic_auth}"
 
-        cmd.extend(["clone", "--depth", "1"])
+        cmd.extend(["clone", "--depth", "1", "--single-branch"])
         if safe_branch:
             cmd.extend(["--branch", safe_branch])
         cmd.extend([canonical_url, str(repo_dir)])
 
+        clone_timeout = 180 if max_files > MAX_PROJECT_FILES else 90
         try:
             try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=clone_timeout, env=env)
             except subprocess.TimeoutExpired as exc:
-                raise ProjectIngestionError("GitHub clone timed out after 60 seconds.") from exc
+                raise ProjectIngestionError(f"GitHub clone timed out after {clone_timeout} seconds.") from exc
             except OSError as exc:
                 raise ProjectIngestionError(
                     _sanitize_token_text(f"Git executable unavailable: {exc}", token, extra_secrets)

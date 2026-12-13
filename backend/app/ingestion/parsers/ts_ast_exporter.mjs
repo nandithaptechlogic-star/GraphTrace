@@ -74,10 +74,35 @@ function extract(rel, language, code) {
   const apiCalls = [];
   const dynamicCalls = [];
   const variables = [];
+  const sqlRefs = [];
 
   const HTTP_METHODS = new Set(['get', 'post', 'put', 'delete', 'patch', 'options', 'head']);
+  const MONGO_READ_METHODS = new Set(['find', 'findOne', 'findById', 'countDocuments', 'aggregate', 'exists', 'distinct']);
+  const MONGO_WRITE_METHODS = new Set([
+    'create', 'insertMany', 'save', 'updateOne', 'updateMany', 'findOneAndUpdate', 'findByIdAndUpdate', 'deleteOne', 'deleteMany', 'findOneAndDelete', 'findByIdAndDelete',
+  ]);
+  const declaredModels = new Set();
 
-  function scanCall(callNode) {
+  function findChainedRoutePath(expr) {
+    let cur = expr;
+    let guard = 0;
+    while (cur && ts.isCallExpression(cur) && guard++ < 8) {
+      if (ts.isPropertyAccessExpression(cur.expression) && cur.expression.name.text === 'route') {
+        const arg0 = cur.arguments?.[0];
+        if (arg0 && ts.isStringLiteralLike(arg0) && arg0.text.startsWith('/')) {
+          return arg0.text;
+        }
+      }
+      if (ts.isPropertyAccessExpression(cur.expression)) {
+        cur = cur.expression.expression;
+      } else {
+        break;
+      }
+    }
+    return null;
+  }
+
+  function scanCall(callNode, enclosingFnName = null) {
     const ln = lineOf(sf, callNode.getStart(sf));
     const callee = callNode.expression;
 
@@ -101,10 +126,10 @@ function extract(rel, language, code) {
       }
     }
 
-    // Detect Express/Fastify routes: app.get('/path', handler)
+    // Detect Express routes: app.get('/path', ...) AND chained router.route('/path').get(...).post(...)
     if (ts.isPropertyAccessExpression(callee)) {
       const mname = callee.name.text.toLowerCase();
-      if (HTTP_METHODS.has(mname) && callNode.arguments?.length >= 2) {
+      if (HTTP_METHODS.has(mname) && callNode.arguments?.length >= 1) {
         const firstArg = callNode.arguments[0];
         if (ts.isStringLiteralLike(firstArg) && firstArg.text.startsWith('/')) {
           const handlerArg = callNode.arguments[callNode.arguments.length - 1];
@@ -115,15 +140,53 @@ function extract(rel, language, code) {
             handler: handlerName,
             line: ln,
           });
+        } else {
+          const chainedPath = findChainedRoutePath(callee.expression);
+          if (chainedPath) {
+            const handlerArg = callNode.arguments[callNode.arguments.length - 1];
+            const handlerName = exprText(sf, handlerArg) || `${mname.toUpperCase()} ${chainedPath}`;
+            endpoints.push({
+              method: mname.toUpperCase(),
+              path: chainedPath,
+              handler: handlerName,
+              line: ln,
+            });
+          }
+        }
+      }
+      // Detect Mongoose model declarations: mongoose.model('Client', schema)
+      if (callee.name.text === 'model' && callNode.arguments?.length >= 2 && ts.isStringLiteralLike(callNode.arguments[0])) {
+        const modelName = callNode.arguments[0].text.trim().toUpperCase();
+        if (modelName) {
+          declaredModels.add(modelName);
+          sqlRefs.push({ operation: 'WRITES', table: modelName, line: ln, function: enclosingFnName || '' });
+        }
+      }
+      // Detect Mongoose queries on a known or capitalized Model identifier (`Client.find(...)`)
+      const obj = exprText(sf, callee.expression);
+      const rawMethod = callee.name.text;
+      if (obj && (declaredModels.has(obj.toUpperCase()) || /^[A-Z][A-Za-z0-9_]+$/.test(obj))) {
+        if (MONGO_READ_METHODS.has(rawMethod)) {
+          sqlRefs.push({ operation: 'READS', table: obj.toUpperCase(), line: ln, function: enclosingFnName || '' });
+        } else if (MONGO_WRITE_METHODS.has(rawMethod)) {
+          sqlRefs.push({ operation: 'WRITES', table: obj.toUpperCase(), line: ln, function: enclosingFnName || '' });
         }
       }
       // Detect axios.get('/api/...')
-      const obj = exprText(sf, callee.expression);
       if (obj === 'axios' && HTTP_METHODS.has(mname) && callNode.arguments?.length >= 1) {
         const urlArg = callNode.arguments[0];
         if (ts.isStringLiteralLike(urlArg) && urlArg.text.startsWith('/')) {
           apiCalls.push({ path: urlArg.text.split('?')[0], line: ln });
         }
+      }
+    }
+
+    // Detect model('Client', schema) direct call
+    if (ts.isIdentifier(callee) && callee.text === 'model' && callNode.arguments?.length >= 2 && ts.isStringLiteralLike(callNode.arguments[0])) {
+      const modelName = callNode.arguments[0].text.trim().toUpperCase();
+      if (modelName) {
+        declaredModels.add(modelName);
+        sqlRefs.push({ operation: 'WRITES', table: modelName, line: ln, function: enclosingFnName || '' });
       }
     }
 
@@ -149,7 +212,7 @@ function extract(rel, language, code) {
     return { target: short, fullTarget, line: ln };
   }
 
-  function collectCallsInNode(rootNode, skipNestedFns = true) {
+  function collectCallsInNode(rootNode, skipNestedFns = true, enclosingFnName = null) {
     const calls = [];
     const seen = new Set();
     function visit(n) {
@@ -164,7 +227,7 @@ function extract(rel, language, code) {
         return;
       }
       if (ts.isCallExpression(n)) {
-        const c = scanCall(n);
+        const c = scanCall(n, enclosingFnName);
         if (c) {
           const key = `${c.fullTarget}:${c.line}`;
           if (!seen.has(key)) {
@@ -252,7 +315,7 @@ function extract(rel, language, code) {
               startLine: ms,
               endLine: me,
               snippet: sliceLines(lines, ms, me),
-              calls: collectCallsInNode(member, true),
+              calls: collectCallsInNode(member, true, qual),
             });
             if (member.body) walkBody(member.body, qual, cname);
           }
@@ -274,7 +337,7 @@ function extract(rel, language, code) {
           startLine,
           endLine,
           snippet: sliceLines(lines, startLine, endLine),
-          calls: collectCallsInNode(node, true),
+          calls: collectCallsInNode(node, true, qual),
         });
         if (node.body) walkBody(node.body, qual, className);
         return;
@@ -298,7 +361,7 @@ function extract(rel, language, code) {
               startLine,
               endLine,
               snippet: sliceLines(lines, startLine, endLine),
-              calls: collectCallsInNode(init, true),
+              calls: collectCallsInNode(init, true, qual),
             });
             if (init.body) walkBody(init.body, qual, className);
           } else if (init && ts.isCallExpression(init)) {
@@ -328,6 +391,7 @@ function extract(rel, language, code) {
     endpoints,
     apiCalls,
     dynamicCalls,
+    sqlRefs,
     variables: variables.slice(0, 40),
     syntaxDiagnostics: (sf.parseDiagnostics || []).slice(0, 10).map((d) => ({
       message: ts.flattenDiagnosticMessageText(d.messageText, ' '),

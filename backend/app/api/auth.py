@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel, Field
 
 from app.auth.service import AuthStore, AuthenticatedUser, get_auth_store, get_current_user
+from app.config import Settings, get_settings
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -33,6 +34,30 @@ def login(payload: LoginRequest, store: AuthStore = Depends(get_auth_store)):
         "tokenType": "bearer",
         "expiresIn": store.settings.auth_token_ttl_sec,
         "user": user.to_public_dict(),
+    }
+
+
+@router.post("/demo")
+def demo_viewer_login(
+    settings: Settings = Depends(get_settings),
+    store: AuthStore = Depends(get_auth_store),
+):
+    if not settings.auth_demo_viewer_enabled:
+        raise HTTPException(status_code=403, detail="Read-only demo viewer login is disabled.")
+    user_rec = store.get_user("explorer")
+    if not user_rec or user_rec.get("disabled") or user_rec.get("role") != "viewer":
+        raise HTTPException(status_code=404, detail="Read-only demo viewer account is unavailable.")
+    viewer = AuthenticatedUser(
+        username=user_rec["username"],
+        display_name=user_rec["displayName"],
+        role=user_rec["role"],
+        allowed_projects=user_rec["allowedProjects"],
+    )
+    return {
+        "accessToken": store.issue_token(viewer),
+        "tokenType": "bearer",
+        "expiresIn": store.settings.auth_token_ttl_sec,
+        "user": viewer.to_public_dict(),
     }
 
 

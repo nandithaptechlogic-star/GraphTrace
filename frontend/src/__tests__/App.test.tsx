@@ -117,6 +117,7 @@ vi.mock('cytoscape', () => {
 });
 
 vi.mock('cytoscape-dagre', () => ({ default: {} }));
+vi.mock('cytoscape-fcose', () => ({ default: {} }));
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = class ResizeObserver {
@@ -653,5 +654,42 @@ describe('CogniVex App UI & State Regression Suite', () => {
     fireEvent.click(screen.getByRole('button', { name: /AI Insights/i }));
     expect(screen.getByRole('button', { name: /Which tables or views exist/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Which modules or endpoints exist/i })).toBeInTheDocument();
+
+    // Verify Minimap & Smart Force (fCoSE) layout option render & toggle cleanly
+    expect(screen.getByTestId('graph-minimap')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Smart Force \(fCoSE\)/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Toggle graph minimap/i }));
+    expect(screen.queryByTestId('graph-minimap')).not.toBeInTheDocument();
+  });
+
+  it('supports read-only Explore Read-Only (Viewer Demo) sign-in when backend advertises demoViewerEnabled', async () => {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    vi.spyOn(api, 'health').mockResolvedValue({
+      status: 'ok',
+      service: 'cognivex',
+      ai_provider: 'ollama',
+      demoViewerEnabled: true,
+      neo4j: { connected: true, database: 'neo4j', uri_scheme: 'bolt' },
+    });
+    const demoSpy = vi.spyOn(api, 'demoLogin').mockResolvedValue({
+      accessToken: 'demo-viewer-jwt',
+      tokenType: 'bearer',
+      expiresIn: 3600,
+      user: {
+        username: 'explorer',
+        displayName: 'Explorer (Viewer)',
+        role: 'viewer',
+        allowedProjects: ['*'],
+        permissions: ['graph:read', 'ai:query', 'impact:read'],
+      },
+    });
+
+    render(<App />);
+    const demoBtn = await screen.findByRole('button', { name: /Explore Read-Only \(Viewer Demo\)/i });
+    fireEvent.click(demoBtn);
+
+    await waitFor(() => expect(demoSpy).toHaveBeenCalled());
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /Ingest Project/i })).not.toBeInTheDocument();
   });
 });

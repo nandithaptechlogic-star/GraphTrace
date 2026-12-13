@@ -102,6 +102,7 @@ export interface HealthResponse {
   status: string;
   service: string;
   ai_provider: string;
+  demoViewerEnabled?: boolean;
   neo4j: {
     connected: boolean;
     database: string;

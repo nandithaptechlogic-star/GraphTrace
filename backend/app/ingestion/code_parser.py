@@ -26,7 +26,7 @@ except Exception:  # pragma: no cover - fallback only if native wheel unavailabl
 TS_AST_EXPORTER = Path(__file__).resolve().parent / "parsers" / "ts_ast_exporter.mjs"
 
 PYTHON_EXTENSIONS = {".py"}
-JS_TS_EXTENSIONS = {".js", ".jsx", ".ts", ".tsx"}
+JS_TS_EXTENSIONS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
 HTML_EXTENSIONS = {".html", ".htm"}
 RUST_EXTENSIONS = {".rs"}
 MANIFEST_NAMES = {"Cargo.toml", "package.json"}
@@ -412,7 +412,7 @@ def _run_ts_ast_exporter(rel: str, language: str, code: str, line_offset: int = 
         "apiCalls": parsed.get("apiCalls") or [],
         "dynamicCalls": parsed.get("dynamicCalls") or [],
         "variables": parsed.get("variables") or [],
-        "sqlRefs": [],
+        "sqlRefs": parsed.get("sqlRefs") or [],
         "syntaxDiagnostics": parsed.get("syntaxDiagnostics") or [],
     }
 
