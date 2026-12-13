@@ -664,7 +664,7 @@ export default function App() {
 
   if (!authReady && !currentUser) {
     return (
-      <div className="landing-shell" style={{ display: 'grid', placeItems: 'center' }}>
+      <div className="site-shell" style={{ display: 'grid', placeItems: 'center' }}>
         <div className="muted-box">Checking session...</div>
       </div>
     );
