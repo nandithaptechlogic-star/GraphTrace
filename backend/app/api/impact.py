@@ -6,11 +6,16 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.auth.service import require_role
 from app.config import Settings, get_settings
 from app.db.neo4j_client import Neo4jManager
 from app.graph.impact import analyze_impact
 
-router = APIRouter(prefix="/api/impact", tags=["impact"])
+router = APIRouter(
+    prefix="/api/impact",
+    tags=["impact"],
+    dependencies=[Depends(require_role("viewer", "operator", "admin"))],
+)
 
 
 def get_db_manager() -> Neo4jManager:

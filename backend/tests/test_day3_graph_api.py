@@ -1,11 +1,10 @@
 """Day 3 verification tests: bounded graph queries, abstraction levels, search, expand, and provenance."""
 
-from fastapi.testclient import TestClient
-
 from app.main import app
+from tests.auth_helper import authenticated_client
 
 
-client = TestClient(app)
+client = authenticated_client(app, role="viewer")
 
 
 def test_graph_stats_and_all_abstraction_levels():
@@ -60,7 +59,8 @@ def test_search_expand_and_node_details_with_source_snippet():
     missing = client.get("/api/graph/node/prog:DOES_NOT_EXIST")
     assert missing.status_code == 404
 
-    conn = client.get("/api/graph/connection")
+    admin_client = authenticated_client(app, role="admin")
+    conn = admin_client.get("/api/graph/connection")
     assert conn.status_code == 200
     cdata = conn.json()
     assert cdata["connected"] is True
@@ -70,7 +70,8 @@ def test_search_expand_and_node_details_with_source_snippet():
 
 def test_stage3_server_clusters_and_system_filter():
     # Ensure baseline samples are loaded cleanly
-    seed = client.post("/api/ingest/samples", data={"include_schemas": "true"})
+    op_client = authenticated_client(app, role="operator")
+    seed = op_client.post("/api/ingest/samples", data={"include_schemas": "true"})
     assert seed.status_code == 200
 
     grp_sys = client.get("/api/graph/groups?group_by=system&limit=50")

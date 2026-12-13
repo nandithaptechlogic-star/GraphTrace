@@ -1,11 +1,10 @@
 """Day 2 verification tests: COBOL parsing, validation, Neo4j ingestion, and idempotency."""
 
 from pathlib import Path
-from fastapi.testclient import TestClient
-
 from app.config import get_settings
 from app.main import app, db_manager
 from app.ingestion.parser_service import parse_cobol_program
+from tests.auth_helper import authenticated_client
 
 SAMPLES_DIR = Path(__file__).resolve().parent.parent.parent / "samples"
 EDGE_DIR = SAMPLES_DIR / "edge_cases"
@@ -42,7 +41,7 @@ def test_ingest_samples_and_idempotency():
     with db_manager.write_session() as s:
         s.run("MATCH (n) DETACH DELETE n")
 
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
     r1 = client.post("/api/ingest/samples")
     assert r1.status_code == 200
     body1 = r1.json()
@@ -94,7 +93,7 @@ def test_verified_cross_program_relationships_and_provenance():
 
 
 def test_upload_rejects_malformed_and_invalid_extension():
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
     resp = client.post(
         "/api/ingest/files",
         files=[("files", ("bad.txt", b"not cobol", "text/plain"))],

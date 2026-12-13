@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Database, Moon, Sparkles, Sun, UploadCloud } from 'lucide-react';
-import { api } from './api/client';
+import { Database, Lock, Moon, Shield, Sparkles, Sun, UploadCloud, Users } from 'lucide-react';
+import { api, getAuthToken, registerUnauthorizedHandler, setAuthToken } from './api/client';
+import { AdminModal } from './components/AdminModal';
+import { AuthModal } from './components/AuthModal';
 import { GraphCanvas, type GroupMode, type LayoutMode, type ThemeMode } from './components/GraphCanvas';
 import { IngestModal } from './components/IngestModal';
 import { Neo4jStatusModal } from './components/Neo4jStatusModal';
@@ -9,6 +11,7 @@ import { SidebarControls } from './components/SidebarControls';
 import type {
   AIQueryResponse,
   AbstractionLevel,
+  AuthUser,
   GraphEdge,
   GraphNode,
   GraphStats,
@@ -84,6 +87,10 @@ export default function App() {
   >([]);
   const [neo4jModalOpen, setNeo4jModalOpen] = useState(false);
   const [neo4jInfo, setNeo4jInfo] = useState<Neo4jConnectionInfo | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const attr = document.documentElement.dataset.theme;
     return attr === 'dark' ? 'dark' : 'light';
@@ -197,12 +204,66 @@ export default function App() {
   );
 
   useEffect(() => {
-    void refreshMetadata();
-  }, [refreshMetadata]);
+    registerUnauthorizedHandler(() => {
+      setAuthToken(null);
+      setCurrentUser(null);
+      setIngestOpen(false);
+      setAdminModalOpen(false);
+      setNeo4jModalOpen(false);
+      setAuthModalOpen(true);
+    });
+    return () => registerUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    const bootstrapSession = async () => {
+      try {
+        const h = await api.health();
+        if (!cancelled) setHealth(h);
+      } catch {
+        // Ignore transient health errors; metadata refresh will surface error
+      }
+      const token = getAuthToken();
+      if (!token) {
+        if (!cancelled) {
+          setCurrentUser(null);
+          setAuthReady(true);
+          setAuthModalOpen(true);
+        }
+        return;
+      }
+      try {
+        const me = await api.me();
+        if (!cancelled) {
+          setCurrentUser(me.user);
+          setAuthModalOpen(false);
+          setAuthReady(true);
+        }
+      } catch {
+        setAuthToken(null);
+        if (!cancelled) {
+          setCurrentUser(null);
+          setAuthReady(true);
+          setAuthModalOpen(true);
+        }
+      }
+    };
+    void bootstrapSession();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !currentUser) return;
+    void refreshMetadata();
+  }, [authReady, currentUser, refreshMetadata]);
+
+  useEffect(() => {
+    if (!authReady || !currentUser) return;
     void loadOverview(level, programFilter, 0, systemFilter);
-  }, [level, programFilter, systemFilter, loadOverview]);
+  }, [authReady, currentUser, level, programFilter, systemFilter, loadOverview]);
 
   useEffect(() => {
     if (groupMode === 'none' || typeof api.groups !== 'function') {
@@ -507,10 +568,17 @@ export default function App() {
     }
   };
 
+  const canIngest = currentUser?.role === 'operator' || currentUser?.role === 'admin';
+  const canAdmin = currentUser?.role === 'admin';
+
   const openNeo4jModal = async () => {
+    if (!canAdmin) {
+      setGraphError('Administrator privileges are required to inspect live Neo4j configuration.');
+      return;
+    }
     setNeo4jModalOpen(true);
     try {
-      const info = await api.connection();
+      const info = await api.adminConnection();
       setNeo4jInfo(info);
     } catch (err) {
       setGraphError(err instanceof Error ? err.message : 'Unable to fetch Neo4j connection info');
@@ -540,8 +608,9 @@ export default function App() {
             placeholder="Ask in plain English: Which programs depend on AUDITLOG?"
             value={aiQuestion}
             onChange={(e) => setAiQuestion(e.target.value)}
+            disabled={!currentUser}
           />
-          <button type="submit" className="btn-primary-sm" disabled={aiLoading || !aiQuestion.trim()}>
+          <button type="submit" className="btn-primary-sm" disabled={!currentUser || aiLoading || !aiQuestion.trim()}>
             <Sparkles size={14} /> {aiLoading ? 'Asking...' : 'Ask AI'}
           </button>
         </form>
@@ -560,15 +629,37 @@ export default function App() {
           <button
             type="button"
             className={`status-pill ${health?.neo4j.connected ? 'ok' : 'bad'}`}
-            style={{ cursor: 'pointer' }}
-            onClick={() => void openNeo4jModal()}
-            title="Inspect live Neo4j connection & schema"
+            style={{ cursor: canAdmin ? 'pointer' : 'default' }}
+            onClick={() => {
+              if (canAdmin) void openNeo4jModal();
+            }}
+            title={
+              canAdmin
+                ? 'Inspect live Neo4j connection & schema'
+                : 'Neo4j health status (Administrator role required for schema diagnostics)'
+            }
           >
             <Database size={13} />
             {health?.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
           </button>
-          <button type="button" className="btn-secondary-sm" onClick={() => setIngestOpen(true)}>
-            <UploadCloud size={14} /> Ingest Project
+          {canIngest && (
+            <button type="button" className="btn-secondary-sm" onClick={() => setIngestOpen(true)}>
+              <UploadCloud size={14} /> Ingest Project
+            </button>
+          )}
+          {canAdmin && (
+            <button type="button" className="btn-secondary-sm" onClick={() => setAdminModalOpen(true)}>
+              <Users size={14} /> Admin
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-secondary-sm"
+            onClick={() => setAuthModalOpen(true)}
+            title={currentUser ? `Signed in as ${currentUser.displayName} (${currentUser.role})` : 'Sign in to CogniVex'}
+          >
+            <Shield size={14} />
+            {currentUser ? `${currentUser.username} · ${currentUser.role}` : 'Sign In'}
           </button>
         </div>
       </header>
@@ -695,21 +786,41 @@ export default function App() {
             truncated={truncated}
           />
 
-          {!graphLoading && stats?.isEmpty && (
+          {authReady && !currentUser && (
+            <div className="empty-overlay">
+              <div className="empty-card">
+                <h3>Authentication Required</h3>
+                <p className="muted-text">
+                  Sign in with your CogniVex role account to explore the live Neo4j knowledge graph, run impact analysis, or ingest source repositories.
+                </p>
+                <div className="action-row" style={{ justifyContent: 'center', marginTop: 12 }}>
+                  <button type="button" className="btn-primary-sm" onClick={() => setAuthModalOpen(true)}>
+                    <Lock size={14} /> Sign In to CogniVex
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!graphLoading && currentUser && stats?.isEmpty && (
             <div className="empty-overlay">
               <div className="empty-card">
                 <h3>Knowledge Graph Is Empty</h3>
                 <p className="muted-text">
-                  Ingest the bundled Enterprise Banking COBOL samples or upload your own .cbl/.cob/.cpy files to build the live Neo4j graph.
+                  {canIngest
+                    ? 'Ingest the bundled Enterprise Banking COBOL samples or upload your own .cbl/.cob/.cpy files to build the live Neo4j graph.'
+                    : 'Your current viewer role is read-only. Ask an Operator or Administrator to ingest source repositories.'}
                 </p>
-                <div className="action-row" style={{ justifyContent: 'center', marginTop: 12 }}>
-                  <button type="button" className="btn-primary-sm" onClick={() => void handleQuickIngestSamples()}>
-                    Ingest Bundled COBOL Samples
-                  </button>
-                  <button type="button" className="btn-secondary-sm" onClick={() => setIngestOpen(true)}>
-                    Upload Custom Files
-                  </button>
-                </div>
+                {canIngest && (
+                  <div className="action-row" style={{ justifyContent: 'center', marginTop: 12 }}>
+                    <button type="button" className="btn-primary-sm" onClick={() => void handleQuickIngestSamples()}>
+                      Ingest Bundled COBOL Samples
+                    </button>
+                    <button type="button" className="btn-secondary-sm" onClick={() => setIngestOpen(true)}>
+                      Upload Custom Files
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -751,7 +862,7 @@ export default function App() {
       </div>
 
       <IngestModal
-        open={ingestOpen}
+        open={ingestOpen && canIngest}
         onClose={() => setIngestOpen(false)}
         onIngestComplete={() => {
           void refreshMetadata();
@@ -760,11 +871,44 @@ export default function App() {
       />
 
       <Neo4jStatusModal
-        open={neo4jModalOpen}
+        open={neo4jModalOpen && canAdmin}
         info={neo4jInfo}
         onClose={() => setNeo4jModalOpen(false)}
         onRefresh={() => void openNeo4jModal()}
       />
+
+      <AuthModal
+        open={authModalOpen}
+        user={currentUser}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          setGraphError(null);
+          setAuthModalOpen(false);
+        }}
+        onSignedOut={() => {
+          setCurrentUser(null);
+          setRawNodes([]);
+          setRawEdges([]);
+          setStats(null);
+          setSelectedId(null);
+          setDetails(null);
+          setImpactData(null);
+          setAiResponse(null);
+          setIngestOpen(false);
+          setAdminModalOpen(false);
+          setNeo4jModalOpen(false);
+          setAuthModalOpen(true);
+        }}
+      />
+
+      {currentUser && (
+        <AdminModal
+          open={adminModalOpen && canAdmin}
+          currentUsername={currentUser.username}
+          onClose={() => setAdminModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

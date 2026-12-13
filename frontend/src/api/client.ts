@@ -1,18 +1,53 @@
 import type {
   AIQueryResponse,
   AbstractionLevel,
+  AdminUserRecord,
+  AuthUser,
   GraphNode,
   GraphStats,
   GroupClustersResponse,
   HealthResponse,
   ImpactResponse,
   IngestResponse,
+  LoginResponse,
   Neo4jConnectionInfo,
   NodeDetails,
+  RoleDefinition,
   SubgraphResponse,
+  UserRole,
 } from '../types/graph';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+export const AUTH_TOKEN_STORAGE_KEY = 'cognivex-auth-token';
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage failures in restricted browser environments
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
 
 function formatApiErrorDetail(data: unknown, status: number): string {
   const rec = data as { detail?: unknown; error?: string } | null;
@@ -35,12 +70,24 @@ function formatApiErrorDetail(data: unknown, status: number): string {
   return `Request failed with status ${status}`;
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function registerUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit, timeoutMs = 30000): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const token = getAuthToken();
+    const headers = new Headers(init?.headers ?? undefined);
+    if (token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
     const res = await fetch(`${API_BASE}${path}`, {
       ...init,
+      headers,
       signal: controller.signal,
     });
     const text = await res.text();
@@ -51,7 +98,10 @@ async function requestJson<T>(path: string, init?: RequestInit, timeoutMs = 3000
       data = { detail: text || `HTTP ${res.status}` };
     }
     if (!res.ok) {
-      throw new Error(formatApiErrorDetail(data, res.status));
+      if (res.status === 401 && path !== '/api/auth/login') {
+        unauthorizedHandler?.();
+      }
+      throw new ApiError(formatApiErrorDetail(data, res.status), res.status);
     }
     return data as T;
   } catch (err) {
@@ -206,4 +256,71 @@ export const api = {
       },
       75000,
     ),
+  login: async (username: string, password: string): Promise<LoginResponse> => {
+    const res = await requestJson<LoginResponse>('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    setAuthToken(res.accessToken);
+    return res;
+  },
+  logout: async () => {
+    try {
+      return await requestJson<{ status: string; username: string }>('/api/auth/logout', {
+        method: 'POST',
+      });
+    } finally {
+      setAuthToken(null);
+    }
+  },
+  me: () => requestJson<{ user: AuthUser }>('/api/auth/me', undefined, 8000),
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    const res = await requestJson<{ status: string; accessToken: string; user: AuthUser }>(
+      '/api/auth/change-password',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+      },
+    );
+    setAuthToken(res.accessToken);
+    return res;
+  },
+  adminRoles: () => requestJson<{ roles: RoleDefinition[] }>('/api/admin/roles'),
+  adminListUsers: () => requestJson<{ users: AdminUserRecord[] }>('/api/admin/users'),
+  adminCreateUser: (payload: {
+    username: string;
+    display_name: string;
+    role: UserRole;
+    password: string;
+    allowed_projects: string[];
+  }) =>
+    requestJson<{ user: AdminUserRecord }>('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  adminUpdateUser: (
+    username: string,
+    payload: {
+      display_name?: string;
+      role?: UserRole;
+      allowed_projects?: string[];
+      disabled?: boolean;
+      password?: string;
+    },
+  ) =>
+    requestJson<{ user: AdminUserRecord }>(`/api/admin/users/${encodeURIComponent(username)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  adminDeleteUser: (username: string) =>
+    requestJson<{ username: string; status: string }>(`/api/admin/users/${encodeURIComponent(username)}`, {
+      method: 'DELETE',
+    }),
+  adminConnection: () => requestJson<Neo4jConnectionInfo>('/api/admin/connection', undefined, 8000),
+  adminMigrateCobol: () =>
+    requestJson<{ status: string; migrated: number }>('/api/admin/migrate-cobol', { method: 'POST' }),
 };

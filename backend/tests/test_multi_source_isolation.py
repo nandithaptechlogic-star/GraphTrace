@@ -5,13 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 
-from fastapi.testclient import TestClient
-
 from app.config import get_settings
 from app.ingestion.code_parser import parse_code_artifact
 from app.ingestion.mariadb_ingestor import _redact_secret, ingest_mariadb_schema, MariaDBIngestionError
 from app.ingestion.project_ingestor import discover_and_ingest_project
 from app.main import app, db_manager
+from tests.auth_helper import authenticated_client
 
 
 def test_code_parser_python_js_rust_and_error_handling():
@@ -73,7 +72,7 @@ def test_code_parser_python_js_rust_and_error_handling():
 
 def test_project_namespace_isolation_and_scoped_queries():
     settings = get_settings()
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
 
     def _cleanup():
         with db_manager.write_session() as s:

@@ -111,12 +111,43 @@ export interface Neo4jConnectionInfo {
   connected: boolean;
   database: string;
   uri_scheme?: string;
+  edition?: string;
   readAccessMode: string;
   readUser?: string;
+  separateReadUser?: boolean;
+  privilegeModel?: string;
   constraintsCount: number;
   labels: Array<{ label: string; count: number }>;
   relationshipTypes: Array<{ type: string; count: number }>;
   error?: string;
+}
+
+export type UserRole = 'viewer' | 'operator' | 'admin';
+
+export interface AuthUser {
+  username: string;
+  displayName: string;
+  role: UserRole;
+  allowedProjects: string[];
+  permissions: string[];
+}
+
+export interface LoginResponse {
+  accessToken: string;
+  tokenType: string;
+  expiresIn: number;
+  user: AuthUser;
+}
+
+export interface AdminUserRecord extends AuthUser {
+  disabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RoleDefinition {
+  role: UserRole;
+  permissions: string[];
 }
 
 export interface IngestFileResult {

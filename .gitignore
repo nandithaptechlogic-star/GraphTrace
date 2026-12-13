@@ -13,6 +13,8 @@ frontend/.vite/
 # Local runtime & secrets
 .env
 .env.local
+*.db
+.cognivex_auth.db
 .local-services/
 *.log
 *.pid

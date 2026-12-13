@@ -10,6 +10,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from app.auth.service import AuthenticatedUser, enforce_project_permission, require_role
 from app.config import Settings, get_settings
 from app.db.neo4j_client import Neo4jManager
 from app.db.schema import ensure_schema
@@ -53,9 +54,11 @@ class GitHubIngestRequest(BaseModel):
 def ingest_bundled_samples(
     system_name: Optional[str] = Form(default=None),
     include_schemas: bool = Form(default=False),
+    user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
+    enforce_project_permission(user, system_name or "DEFAULT")
     samples_dir = Path(__file__).resolve().parent.parent.parent.parent / "samples"
     migrate_legacy_cobol_nodes(db, target_project="DEFAULT")
     if include_schemas:
@@ -82,9 +85,11 @@ async def ingest_uploaded_files(
     relative_paths: Optional[List[str]] = Form(default=None),
     system_name: Optional[str] = Form(default=None),
     origin: str = Form(default="upload"),
+    user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
+    enforce_project_permission(user, system_name)
     if not files:
         raise HTTPException(status_code=400, detail="Upload at least one .cbl, .cob, .cpy, .sql, or .ddl file.")
 
@@ -168,10 +173,12 @@ async def ingest_uploaded_files(
 async def ingest_project_zip(
     file: UploadFile = File(...),
     system_name: Optional[str] = Form(default=None),
+    user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
     fname = Path(file.filename or "project.zip").name
+    enforce_project_permission(user, system_name or Path(fname).stem)
     if Path(fname).suffix.lower() != ".zip":
         raise HTTPException(status_code=400, detail="Upload a .zip archive file.")
 
@@ -214,8 +221,10 @@ class MariaDBIngestRequest(BaseModel):
 @router.post("/mariadb", dependencies=[Depends(verify_ingest_key)])
 def ingest_mariadb_database(
     payload: MariaDBIngestRequest,
+    user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     db: Neo4jManager = Depends(get_db_manager),
 ):
+    enforce_project_permission(user, payload.system_name or f"{payload.database}-DATABASE")
     try:
         return ingest_mariadb_schema(
             db=db,
@@ -233,9 +242,12 @@ def ingest_mariadb_database(
 @router.post("/github", dependencies=[Depends(verify_ingest_key)])
 def ingest_github_project(
     payload: GitHubIngestRequest,
+    user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
+    repo_slug = payload.repo_url.rstrip("/").split("/")[-1].removesuffix(".git")
+    enforce_project_permission(user, payload.system_name or repo_slug)
     try:
         return ingest_github_repo(
             db=db,
@@ -252,8 +264,10 @@ def ingest_github_project(
 @router.delete("/project/{project_name}", dependencies=[Depends(verify_ingest_key)])
 def delete_project_entities(
     project_name: str,
+    user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     db: Neo4jManager = Depends(get_db_manager),
 ):
+    enforce_project_permission(user, project_name)
     try:
         return delete_project_graph(db, project_name)
     except ValueError as exc:

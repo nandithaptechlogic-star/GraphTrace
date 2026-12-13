@@ -600,14 +600,36 @@ def expand_node_neighborhood(
 def get_connection_overview(db: Neo4jManager, settings: Settings) -> Dict[str, Any]:
     """Return safe, non-secret Neo4j connection & schema metadata."""
     health = db.check_health()
+    separate_reader = bool(
+        settings.neo4j_read_user
+        and settings.neo4j_write_user
+        and settings.neo4j_read_user.strip() != settings.neo4j_write_user.strip()
+    )
+    edition = db.get_edition() if health.get("connected") else "unknown"
     if not health.get("connected"):
-        return {**health, "readAccessMode": "READ_ACCESS", "labels": [], "relationshipTypes": [], "constraintsCount": 0}
+        return {
+            **health,
+            "edition": edition,
+            "readAccessMode": "READ_ACCESS",
+            "readUser": settings.neo4j_read_user,
+            "separateReadUser": separate_reader,
+            "labels": [],
+            "relationshipTypes": [],
+            "constraintsCount": 0,
+        }
     stats = get_graph_stats(db)
     constraints = db.run_read("SHOW CONSTRAINTS YIELD name RETURN count(name) AS cnt")
     return {
         **health,
+        "edition": edition,
         "readAccessMode": "READ_ACCESS",
         "readUser": settings.neo4j_read_user,
+        "separateReadUser": separate_reader,
+        "privilegeModel": (
+            "enterprise_reader_role+bolt_read_access+cypher_guard"
+            if edition == "enterprise"
+            else "dedicated_read_user+bolt_read_access+cypher_guard"
+        ),
         "labels": [{"label": k, "count": v} for k, v in stats["nodesByType"].items()],
         "relationshipTypes": [{"type": k, "count": v} for k, v in stats["edgesByType"].items()],
         "constraintsCount": constraints[0]["cnt"] if constraints else 0,

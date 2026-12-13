@@ -8,10 +8,15 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.ai.pipeline import run_nl_query
+from app.auth.service import require_role
 from app.config import Settings, get_settings
 from app.db.neo4j_client import Neo4jManager
 
-router = APIRouter(prefix="/api/ai", tags=["ai"])
+router = APIRouter(
+    prefix="/api/ai",
+    tags=["ai"],
+    dependencies=[Depends(require_role("viewer", "operator", "admin"))],
+)
 
 
 def get_db_manager() -> Neo4jManager:

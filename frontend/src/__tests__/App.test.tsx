@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../api/client';
+import { AUTH_TOKEN_STORAGE_KEY, api } from '../api/client';
 import App from '../App';
 import type {
   AIQueryResponse,
+  AuthUser,
   GraphNode,
   ImpactResponse,
   NodeDetails,
@@ -181,11 +182,22 @@ const DETAILS_ACCTMGR: NodeDetails = {
   sourceSnippet: { file: 'ACCTMGR.cbl', lines: [{ line: 1, text: '       PROGRAM-ID. ACCTMGR.' }] },
 };
 
+const TEST_ADMIN_USER: AuthUser = {
+  username: 'admin',
+  displayName: 'System Administrator',
+  role: 'admin',
+  allowedProjects: ['*'],
+  permissions: ['graph:read', 'ai:query', 'impact:read', 'ingest:write', 'project:delete', 'admin:manage'],
+};
+
 describe('CogniVex App UI & State Regression Suite', () => {
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'test-jwt-token');
     document.documentElement.dataset.theme = 'light';
     vi.restoreAllMocks();
+
+    vi.spyOn(api, 'me').mockResolvedValue({ user: TEST_ADMIN_USER });
 
     vi.spyOn(api, 'health').mockResolvedValue({
       status: 'ok',
@@ -565,5 +577,55 @@ describe('CogniVex App UI & State Regression Suite', () => {
       ).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'TIER-LOW' })).not.toBeInTheDocument();
     });
+  });
+
+  it('requires authentication when signed out and enforces role-based UI controls', async () => {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    const loginSpy = vi.spyOn(api, 'login').mockResolvedValue({
+      accessToken: 'viewer-token',
+      tokenType: 'bearer',
+      expiresIn: 3600,
+      user: {
+        username: 'explorer',
+        displayName: 'Explorer (Viewer)',
+        role: 'viewer',
+        allowedProjects: ['*'],
+        permissions: ['graph:read', 'ai:query', 'impact:read'],
+      },
+    });
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign In to CogniVex' })).toBeInTheDocument());
+    expect(api.overview).not.toHaveBeenCalled();
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByPlaceholderText('Enter username'), { target: { value: 'explorer' } });
+    fireEvent.change(within(dialog).getByPlaceholderText('Enter password'), { target: { value: 'viewer-pass' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Sign In$/i }));
+
+    await waitFor(() => expect(loginSpy).toHaveBeenCalledWith('explorer', 'viewer-pass'));
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    expect(screen.queryByRole('button', { name: /Ingest Project/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Admin$/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /explorer · viewer/i })).toBeInTheDocument();
+  });
+
+  it('exposes Ingest Project to operator while hiding Admin console', async () => {
+    vi.spyOn(api, 'me').mockResolvedValue({
+      user: {
+        username: 'ingestor',
+        displayName: 'Pipeline Operator',
+        role: 'operator',
+        allowedProjects: ['*'],
+        permissions: ['graph:read', 'ai:query', 'impact:read', 'ingest:write', 'project:delete'],
+      },
+    });
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    expect(screen.getByRole('button', { name: /Ingest Project/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Admin$/i })).not.toBeInTheDocument();
   });
 });

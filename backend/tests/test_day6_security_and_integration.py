@@ -7,9 +7,10 @@ from fastapi.testclient import TestClient
 from app.config import Settings, get_settings
 from app.db.neo4j_client import DatabaseUnavailableError, Neo4jManager
 from app.main import app, db_manager
+from tests.auth_helper import authenticated_client
 
 
-client = TestClient(app)
+client = authenticated_client(app, role="admin")
 
 
 def test_read_session_rejects_write_cypher():

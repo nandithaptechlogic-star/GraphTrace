@@ -5,10 +5,9 @@ from __future__ import annotations
 import io
 import zipfile
 
-from fastapi.testclient import TestClient
-
 from app.ingestion.graph_ingestor import delete_project_graph, migrate_legacy_cobol_nodes
 from app.main import app, db_manager
+from tests.auth_helper import authenticated_client
 
 
 def _make_zip_bytes(entries: dict[str, str]) -> bytes:
@@ -79,7 +78,7 @@ def _project_payload(limit_amt: str, table_col: str, extra_rule: bool = False) -
 
 
 def test_multi_project_cobol_isolation_reingest_and_delete():
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
     p1 = "PHASE1_COBOL_A"
     p2 = "PHASE1_COBOL_B"
 

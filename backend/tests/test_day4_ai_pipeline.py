@@ -1,14 +1,13 @@
 """Day 4 verification tests: controlled AI pipeline, grounding, safety, and fallback."""
 
-from fastapi.testclient import TestClient
-
 from app.ai.pipeline import run_nl_query
 from app.ai.providers import AIProvider, AIProviderError, DisabledAIProvider
 from app.config import get_settings
 from app.main import app, db_manager
+from tests.auth_helper import authenticated_client
 
 
-client = TestClient(app)
+client = authenticated_client(app, role="viewer")
 
 
 def test_nl_query_live_ollama_grounded():
@@ -129,7 +128,7 @@ def test_stage6_copybook_and_database_schema_ai_templates():
     import asyncio
 
     # Ensure both COBOL samples and SQL DDL schema are loaded (idempotent)
-    seed = client.post("/api/ingest/samples", data={"include_schemas": "true"})
+    seed = authenticated_client(app, role="operator").post("/api/ingest/samples", data={"include_schemas": "true"})
     assert seed.status_code == 200
 
     settings = get_settings()
@@ -161,7 +160,7 @@ def test_stage6_copybook_and_database_schema_ai_templates():
 def test_priority4_combined_call_and_read_and_landscape_citations():
     import asyncio
 
-    seed = client.post("/api/ingest/samples", data={"include_schemas": "true"})
+    seed = authenticated_client(app, role="operator").post("/api/ingest/samples", data={"include_schemas": "true"})
     assert seed.status_code == 200
     settings = get_settings()
 

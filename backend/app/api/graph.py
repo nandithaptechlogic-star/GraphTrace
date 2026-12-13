@@ -6,6 +6,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.auth.service import require_role
 from app.config import Settings, get_settings
 from app.db.neo4j_client import Neo4jManager
 from app.graph.queries import (
@@ -18,7 +19,11 @@ from app.graph.queries import (
     search_entities,
 )
 
-router = APIRouter(prefix="/api/graph", tags=["graph"])
+router = APIRouter(
+    prefix="/api/graph",
+    tags=["graph"],
+    dependencies=[Depends(require_role("viewer", "operator", "admin"))],
+)
 
 
 def get_db_manager() -> Neo4jManager:
@@ -34,7 +39,7 @@ def graph_stats(
     return get_graph_stats(db, project=project)
 
 
-@router.get("/connection")
+@router.get("/connection", dependencies=[Depends(require_role("admin"))])
 def graph_connection(
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),

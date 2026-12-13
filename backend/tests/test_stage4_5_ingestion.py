@@ -6,9 +6,8 @@ import io
 from pathlib import Path
 import zipfile
 
-from fastapi.testclient import TestClient
-
 from app.main import app, db_manager
+from tests.auth_helper import authenticated_client
 
 SAMPLES_DIR = Path(__file__).resolve().parent.parent.parent / "samples"
 EDGE_DIR = SAMPLES_DIR / "edge_cases"
@@ -26,7 +25,7 @@ def test_samples_with_sql_ddl_and_exec_sql_linking():
     with db_manager.write_session() as s:
         s.run("MATCH (n) DETACH DELETE n")
 
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
     res = client.post("/api/ingest/samples", data={"include_schemas": "true"})
     assert res.status_code == 200
     body = res.json()
@@ -81,7 +80,7 @@ def test_samples_with_sql_ddl_and_exec_sql_linking():
 
 
 def test_zip_ingestion_and_security_limits():
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
 
     # Valid nested ZIP with COBOL, SQL, excluded node_modules, and unsupported .txt
     audit_bytes = (SAMPLES_DIR / "AUDITLOG.cbl").read_bytes()
@@ -123,7 +122,7 @@ def test_zip_ingestion_and_security_limits():
 
 
 def test_folder_upload_with_relative_paths():
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
     audit_bytes = (SAMPLES_DIR / "AUDITLOG.cbl").read_bytes()
     res = client.post(
         "/api/ingest/files",
@@ -137,7 +136,7 @@ def test_folder_upload_with_relative_paths():
 
 
 def test_github_url_validation_and_secret_masking():
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
 
     # Disallow non-GitHub / non-HTTPS scheme
     bad_scheme = client.post(
@@ -189,7 +188,7 @@ def _build_spoofed_zip_bomb(payload_bytes: bytes, entry_name: str = "bomb.txt", 
 def test_security_malicious_zips_and_cleanup(tmp_path):
     import tempfile
 
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
     before_zips = set(Path(tempfile.gettempdir()).glob("cognivex_zip_*"))
 
     # 1. Symlink entry rejected cleanly
@@ -243,7 +242,7 @@ def test_security_github_credential_store_and_timeout_cleanup(monkeypatch):
     import subprocess
     import tempfile
 
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
 
     # Leading hyphen branch attempt rejected
     r_branch = client.post(
@@ -400,7 +399,7 @@ def test_sql_multi_schema_nested_procedure_and_qualified_exec_sql(tmp_path):
     assert ambig_targets == [{"tid": "table:AMBIGUOUS.USERS", "st": "ambiguous_unqualified_sql"}]
 
     # Clean up temporary SQL & COBOL nodes and re-verify clean baseline
-    client = TestClient(app)
+    client = authenticated_client(app, role="operator")
     with db_manager.write_session() as s:
         s.run("MATCH (n) DETACH DELETE n")
     seed = client.post("/api/ingest/samples", data={"include_schemas": "true"})

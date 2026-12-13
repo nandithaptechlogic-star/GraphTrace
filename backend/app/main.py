@@ -11,10 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.admin import router as admin_router
 from app.api.ai import router as ai_router
+from app.api.auth import router as auth_router
 from app.api.graph import router as graph_router
 from app.api.impact import router as impact_router
 from app.api.ingest import router as ingest_router
+from app.auth.service import get_auth_store
 from app.config import get_settings
 from app.db.neo4j_client import DatabaseUnavailableError, Neo4jManager
 from app.security import RateLimitAndSecurityMiddleware
@@ -30,6 +33,8 @@ db_manager = Neo4jManager(settings)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    get_auth_store(settings)
+    db_manager.provision_reader_account()
     yield
     db_manager.close()
 
@@ -44,12 +49,14 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Ingest-Key"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Ingest-Key"],
 )
 
 app.add_middleware(RateLimitAndSecurityMiddleware, requests_per_minute=settings.rate_limit_per_minute)
 
+app.include_router(auth_router)
+app.include_router(admin_router)
 app.include_router(ingest_router)
 app.include_router(graph_router)
 app.include_router(ai_router)
@@ -72,6 +79,7 @@ def health():
         "service": "cognivex-backend",
         "neo4j": db_status,
         "ai_provider": settings.ai_provider,
+        "authEnabled": True,
     }
 
 

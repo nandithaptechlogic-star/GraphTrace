@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+import secrets
 from typing import List
 
 from pydantic import Field
@@ -9,6 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
+_EPHEMERAL_JWT_SECRET = secrets.token_urlsafe(48)
 
 
 class Settings(BaseSettings):
@@ -46,6 +48,13 @@ class Settings(BaseSettings):
     ingest_api_key: str = ""
     github_token: str = ""
     rate_limit_per_minute: int = Field(default=60, ge=5, le=1000)
+
+    auth_jwt_secret: str = Field(default_factory=lambda: _EPHEMERAL_JWT_SECRET)
+    auth_token_ttl_sec: int = Field(default=28800, ge=300, le=604800)
+    auth_db_path: str = str(BACKEND_ROOT / ".cognivex_auth.db")
+    auth_bootstrap_viewer_password: str = "Viewer#Cognivex26"
+    auth_bootstrap_operator_password: str = "Operator#Cognivex26"
+    auth_bootstrap_admin_password: str = "Admin#Cognivex26"
 
     cobol_parser_jar: str = str(BACKEND_ROOT.parent / "parser" / "target" / "cognivex-cobol-parser.jar")
     cobol_max_file_bytes: int = Field(default=1_048_576, ge=1024, le=10_485_760)

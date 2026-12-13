@@ -47,11 +47,23 @@ export function Neo4jStatusModal({ open, info, onClose, onRefresh }: Neo4jStatus
                 <strong>{info.uri_scheme ?? 'bolt'}</strong>
                 <span>Database</span>
                 <strong>{info.database}</strong>
+                {info.edition && (
+                  <>
+                    <span>Edition</span>
+                    <strong>{info.edition}</strong>
+                  </>
+                )}
                 <span>Read Mode</span>
                 <strong>
                   <ShieldCheck size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
                   {info.readAccessMode} ({info.readUser ?? 'configured'})
                 </strong>
+                {info.privilegeModel && (
+                  <>
+                    <span>Privilege Guard</span>
+                    <strong>{info.privilegeModel}</strong>
+                  </>
+                )}
                 <span>Constraints</span>
                 <strong>{info.constraintsCount} active schema constraints</strong>
               </div>

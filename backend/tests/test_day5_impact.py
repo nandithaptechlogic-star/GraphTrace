@@ -1,11 +1,10 @@
 """Day 5 verification tests: upstream/downstream dependency and impact analysis."""
 
-from fastapi.testclient import TestClient
-
 from app.main import app, db_manager
+from tests.auth_helper import authenticated_client
 
 
-client = TestClient(app)
+client = authenticated_client(app, role="viewer")
 
 
 def test_upstream_and_downstream_impact_for_ratecalc():
