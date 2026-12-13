@@ -120,6 +120,8 @@ def ingest_parsed_code_project(
     ep_by_path: Dict[str, List[str]] = {}
     fn_id_by_file_qual: Dict[Tuple[str, str], str] = {}
     fn_ids_by_short: Dict[str, List[str]] = {}
+    fn_mod_by_fid: Dict[str, str] = {}
+    fn_by_mod_and_short: Dict[Tuple[str, str], List[str]] = {}
 
     for p in ok_files:
         rel = str(p["file"])
@@ -173,6 +175,10 @@ def ingest_parsed_code_project(
             parent_cid = cls_id_map.get(fn.get("className") or "")
             fn_id_by_file_qual[(rel, fqual)] = fid
             fn_ids_by_short.setdefault(str(fn["name"]), []).append(fid)
+            fn_mod_by_fid[fid] = mid
+            fn_by_mod_and_short.setdefault((mid, str(fn["name"])), []).append(fid)
+            if fqual != str(fn["name"]):
+                fn_by_mod_and_short.setdefault((mid, fqual), []).append(fid)
 
             fn_rows.append(
                 {
@@ -265,37 +271,87 @@ def ingest_parsed_code_project(
         rel = str(p["file"])
         mid = mod_by_file[rel]
         is_test = bool(p.get("isTest"))
-        file_fn_ids = {
-            str(fn["name"]): fn_id_by_file_qual[(rel, str(fn.get("qualifiedName") or fn["name"]))]
-            for fn in (p.get("functions") or [])
-        }
-        imported_mods: List[str] = []
+        file_fn_ids: Dict[str, str] = {}
+        for fn in p.get("functions") or []:
+            fqual = str(fn.get("qualifiedName") or fn["name"])
+            fid = fn_id_by_file_qual[(rel, fqual)]
+            file_fn_ids[fqual] = fid
+            file_fn_ids.setdefault(str(fn["name"]), fid)
+        imported_mods: set[str] = set()
+        imported_symbol_map: Dict[str, List[str]] = {}
+        imported_mod_aliases: Dict[str, str] = {}
 
         for imp in p.get("imports") or []:
             tgt_mid = _resolve_import_module(rel, imp, mod_by_name, mod_by_file, mod_by_suffix)
             if tgt_mid and tgt_mid != mid:
                 key = (mid, tgt_mid)
-                imported_mods.append(tgt_mid)
+                imported_mods.add(tgt_mid)
+                if imp.get("alias"):
+                    imported_mod_aliases[str(imp["alias"])] = tgt_mid
+                for sym in imp.get("symbolAliases") or []:
+                    orig_sym = str(sym.get("name") or "")
+                    bound_alias = str(sym.get("alias") or orig_sym)
+                    if orig_sym == "*" and bound_alias:
+                        imported_mod_aliases[bound_alias] = tgt_mid
+                    elif orig_sym and bound_alias:
+                        for cand_fid in fn_by_mod_and_short.get((tgt_mid, orig_sym), []):
+                            imported_symbol_map.setdefault(bound_alias, []).append(cand_fid)
+                if imp.get("names") and not imp.get("symbolAliases"):
+                    for sym_name in imp.get("names") or []:
+                        if isinstance(sym_name, dict):
+                            orig_sym = str(sym_name.get("name") or "")
+                            bound_alias = str(sym_name.get("alias") or orig_sym)
+                        else:
+                            orig_sym = str(sym_name)
+                            bound_alias = orig_sym
+                        if orig_sym and bound_alias:
+                            for cand_fid in fn_by_mod_and_short.get((tgt_mid, orig_sym), []):
+                                imported_symbol_map.setdefault(bound_alias, []).append(cand_fid)
                 if key not in seen_imps:
                     seen_imps.add(key)
                     imp_rows.append({"srcId": mid, "tgtId": tgt_mid, "sourceFile": rel, "startLine": imp.get("line")})
                     if is_test:
                         test_rows.append({"srcId": mid, "tgtId": tgt_mid, "sourceFile": rel, "startLine": imp.get("line")})
 
-        # Resolve unambiguous function calls within same module or directly imported project modules
+        # Resolve unambiguous function calls within same module or directly imported project symbols/modules
         for fn in p.get("functions") or []:
             src_fid = fn_id_by_file_qual[(rel, str(fn.get("qualifiedName") or fn["name"]))]
             for c in fn.get("calls") or []:
                 short = str(c["target"])
-                tgt_fid = file_fn_ids.get(short)
+                full_target = str(c.get("fullTarget") or short)
+                tgt_fid: Optional[str] = None
+
+                # 1. Explicit module-alias call e.g. `u.calc()` or `ns.MyClass.method()`
+                if "." in full_target:
+                    head, tail = full_target.split(".", 1)
+                    aliased_mid = imported_mod_aliases.get(head)
+                    if aliased_mid:
+                        cands = fn_by_mod_and_short.get((aliased_mid, tail), []) or fn_by_mod_and_short.get((aliased_mid, short), [])
+                        if len(cands) == 1:
+                            tgt_fid = cands[0]
+
+                # 2. Same-file qualified or short match (when not an explicit external alias call)
+                if not tgt_fid and "." not in full_target:
+                    tgt_fid = file_fn_ids.get(short)
+                elif not tgt_fid:
+                    tgt_fid = file_fn_ids.get(full_target)
+
+                # 3. Direct imported symbol/alias binding (`from mod import x as alias`)
+                if not tgt_fid and short in imported_symbol_map:
+                    cands = list(dict.fromkeys(imported_symbol_map[short]))
+                    if len(cands) == 1:
+                        tgt_fid = cands[0]
+
+                # 4. Bare module import fallback scoped strictly to imported_mods
                 if not tgt_fid and imported_mods:
                     candidates = [
                         fid
                         for fid in fn_ids_by_short.get(short, [])
-                        if any(fid.startswith(f"fn:{proj}:") and mid_tgt in mod_by_file.values() for mid_tgt in imported_mods)
+                        if fn_mod_by_fid.get(fid) in imported_mods
                     ]
                     if len(candidates) == 1:
                         tgt_fid = candidates[0]
+
                 if tgt_fid and tgt_fid != src_fid and (src_fid, tgt_fid) not in seen_calls:
                     seen_calls.add((src_fid, tgt_fid))
                     call_rows.append({"srcId": src_fid, "tgtId": tgt_fid, "sourceFile": rel, "startLine": c.get("line")})

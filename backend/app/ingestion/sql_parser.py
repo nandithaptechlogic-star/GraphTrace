@@ -7,6 +7,13 @@ from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+try:
+    import sqlglot
+    from sqlglot import exp as sg_exp
+except Exception:  # pragma: no cover
+    sqlglot = None
+    sg_exp = None
+
 
 @dataclass
 class SqlToken:
@@ -489,11 +496,116 @@ def _parse_table_item(
     )
 
 
+def _detect_sql_dialect(raw_text: str) -> Optional[str]:
+    low = raw_text.lower()
+    if "search_path" in low or "pg_dump" in low or "$$" in raw_text or "::" in raw_text or "serial" in low:
+        return "postgres"
+    if "auto_increment" in low or "engine=innodb" in low or "`" in raw_text:
+        return "mysql"
+    if "[dbo]" in low or "nvarchar" in low or re.search(r"^\s*go\s*$", low, re.MULTILINE):
+        return "tsql"
+    return None
+
+
+def _extract_alter_fk_via_sqlglot(
+    stmt_sql: str,
+    dialect: Optional[str],
+    default_schema: str,
+    source_file: str,
+    start_line: int,
+) -> Optional[Dict[str, Any]]:
+    if sqlglot is None or sg_exp is None:
+        return None
+    try:
+        tree = sqlglot.parse_one(stmt_sql, read=dialect)
+    except Exception:
+        return None
+    if not isinstance(tree, sg_exp.Alter) or not isinstance(tree.this, sg_exp.Table):
+        return None
+    src_schema = _clean_ident(tree.this.db) if tree.this.db else default_schema
+    src_tbl = _clean_ident(tree.this.name)
+    src_qname = f"{src_schema}.{src_tbl}"
+    for action in tree.args.get("actions") or []:
+        fk_node = action if isinstance(action, sg_exp.ForeignKey) else action.find(sg_exp.ForeignKey)
+        if fk_node is None:
+            continue
+        cname = None
+        if isinstance(action, sg_exp.AddConstraint):
+            c_expr = action.expressions[0] if action.expressions else None
+            if isinstance(c_expr, sg_exp.Constraint) and c_expr.this:
+                cname = _clean_ident(str(c_expr.this))
+        src_cols = [_clean_ident(e.name) for e in (fk_node.expressions or []) if getattr(e, "name", None)]
+        ref = fk_node.args.get("reference")
+        if isinstance(ref, sg_exp.Reference) and isinstance(ref.this, sg_exp.Schema):
+            tgt_tbl_node = ref.this.this
+            tgt_cols = [_clean_ident(e.name) for e in (ref.this.expressions or []) if getattr(e, "name", None)]
+        elif isinstance(ref, sg_exp.Reference) and isinstance(ref.this, sg_exp.Table):
+            tgt_tbl_node = ref.this
+            tgt_cols = []
+        else:
+            continue
+        if not isinstance(tgt_tbl_node, sg_exp.Table):
+            continue
+        tgt_schema = _clean_ident(tgt_tbl_node.db) if tgt_tbl_node.db else src_schema
+        tgt_tbl = _clean_ident(tgt_tbl_node.name)
+        return {
+            "sourceTable": src_tbl,
+            "sourceSchema": src_schema,
+            "sourceQualifiedName": src_qname,
+            "targetTable": tgt_tbl,
+            "targetSchema": tgt_schema,
+            "targetQualifiedName": f"{tgt_schema}.{tgt_tbl}",
+            "constraintName": cname,
+            "columns": src_cols,
+            "targetColumns": tgt_cols,
+            "sourceFile": source_file,
+            "startLine": start_line,
+        }
+    return None
+
+
+def _extract_view_deps_via_sqlglot(
+    stmt_sql: str,
+    dialect: Optional[str],
+    default_schema: str,
+    view_qname: str,
+) -> Optional[List[Dict[str, str]]]:
+    if sqlglot is None or sg_exp is None:
+        return None
+    try:
+        tree = sqlglot.parse_one(stmt_sql, read=dialect)
+    except Exception:
+        return None
+    if not isinstance(tree, sg_exp.Create) or not tree.expression:
+        return None
+    deps: List[Dict[str, str]] = []
+    seen = set()
+    for tbl in tree.expression.find_all(sg_exp.Table):
+        tname = _clean_ident(tbl.name)
+        if not tname:
+            continue
+        tschema = _clean_ident(tbl.db) if tbl.db else default_schema
+        tqname = f"{tschema}.{tname}"
+        if tqname == view_qname or tqname in seen:
+            continue
+        seen.add(tqname)
+        deps.append(
+            {
+                "operation": "READS",
+                "table": tname,
+                "schemaName": tschema,
+                "qualifiedName": tqname,
+            }
+        )
+    return deps
+
+
 def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> Dict[str, Any]:
-    """Parse SQL DDL statements with schema-qualified object identity and nested block handling."""
+    """Parse SQL DDL statements with sqlglot AST + schema-qualified object identity."""
     raw_text = file_path.read_text(encoding="utf-8", errors="replace")
     raw_lines = raw_text.splitlines()
     src_name = relative_path or file_path.name
+    dialect = _detect_sql_dialect(raw_text)
 
     def _sql_snippet(s_line: int, e_line: int, max_lines: int = 8) -> Optional[str]:
         if s_line < 1 or s_line > len(raw_lines):
@@ -510,6 +622,8 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
     indexes: List[Dict[str, Any]] = []
     views: List[Dict[str, Any]] = []
     procedures: List[Dict[str, Any]] = []
+    triggers: List[Dict[str, Any]] = []
+    unsupported_statements: List[Dict[str, Any]] = []
     diagnostics: List[str] = []
 
     current_schema = "DEFAULT"
@@ -520,6 +634,7 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
         ups = [t.upper for t in stmt]
         start_line = stmt[0].line
         end_line = stmt[-1].line
+        stmt_sql = " ".join(t.raw for t in stmt)
 
         # USE <schema> or SET search_path TO <schema>
         if ups[0] == "USE" and len(stmt) >= 2 and _is_ident_tok(stmt[1]):
@@ -528,7 +643,52 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
                 schemas.append(current_schema)
             continue
 
+        if ups[0] == "SET" and len(ups) >= 3 and ups[1] == "SEARCH_PATH":
+            cand = next((t.upper for t in stmt[2:] if _is_ident_tok(t) and t.upper not in ("TO", "PUBLIC")), None)
+            if cand:
+                current_schema = cand
+                if current_schema not in schemas:
+                    schemas.append(current_schema)
+            continue
+
+        # pg_dump COPY ... FROM stdin data blocks
+        if ups[0] == "COPY" and "FROM" in ups and "STDIN" in ups:
+            diagnostics.append(f"Skipped pg_dump COPY data statement at line {start_line}")
+            continue
+
+        if ups[0] == "ALTER" and len(ups) >= 3 and ups[1] == "TABLE":
+            fk = _extract_alter_fk_via_sqlglot(stmt_sql, dialect, current_schema, src_name, start_line)
+            if fk:
+                foreign_keys.append(fk)
+            elif "FOREIGN" in ups and "REFERENCES" in ups:
+                # Token fallback for vendor ALTER TABLE syntax
+                t_schema, t_name, t_qname, next_p, _exp = _parse_qualified_name(stmt, 2, current_schema)
+                fk_idx = next((k for k, u in enumerate(ups) if u == "FOREIGN"), -1)
+                ref_idx = next((k for k, u in enumerate(ups) if u == "REFERENCES"), -1)
+                if t_name and fk_idx != -1 and ref_idx > fk_idx:
+                    r_schema, r_name, r_qname, _np, _rexp = _parse_qualified_name(stmt, ref_idx + 1, t_schema)
+                    if r_name:
+                        foreign_keys.append(
+                            {
+                                "sourceTable": t_name,
+                                "sourceSchema": t_schema,
+                                "sourceQualifiedName": t_qname,
+                                "targetTable": r_name,
+                                "targetSchema": r_schema,
+                                "targetQualifiedName": r_qname,
+                                "constraintName": None,
+                                "columns": [],
+                                "targetColumns": [],
+                                "sourceFile": src_name,
+                                "startLine": start_line,
+                            }
+                        )
+            continue
+
         if ups[0] != "CREATE":
+            if ups[0] in ("GRANT", "REVOKE", "COMMENT", "BEGIN", "COMMIT"):
+                continue
+            unsupported_statements.append({"keyword": ups[0], "line": start_line, "snippet": stmt_sql[:80]})
             continue
 
         pos = 1
@@ -622,14 +782,19 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
             v_schema, v_name, v_qname, next_p, _exp = _parse_qualified_name(stmt, pos, current_schema)
             as_pos = next((k for k in range(next_p, len(stmt)) if stmt[k].upper == "AS"), -1)
             if v_name and as_pos != -1:
-                body_toks = stmt[as_pos + 1 :]
-                ops = _extract_table_ops_from_tokens(body_toks, default_schema=v_schema)
+                sg_deps = _extract_view_deps_via_sqlglot(stmt_sql, dialect, v_schema, v_qname)
+                if sg_deps is not None:
+                    deps = sg_deps
+                else:
+                    body_toks = stmt[as_pos + 1 :]
+                    ops = _extract_table_ops_from_tokens(body_toks, default_schema=v_schema)
+                    deps = [op for op in ops if op["operation"] == "READS"]
                 views.append(
                     {
                         "name": v_name,
                         "schemaName": v_schema,
                         "qualifiedName": v_qname,
-                        "dependencies": [op for op in ops if op["operation"] == "READS"],
+                        "dependencies": deps,
                         "sourceFile": src_name,
                         "startLine": start_line,
                         "endLine": end_line,
@@ -638,7 +803,7 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
                 )
             continue
 
-        if obj_kind == "PROCEDURE":
+        if obj_kind in ("PROCEDURE", "FUNCTION"):
             sp_schema, sp_name, sp_qname, next_p, _exp = _parse_qualified_name(stmt, pos, current_schema)
             if not sp_name:
                 continue
@@ -652,6 +817,7 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
             procedures.append(
                 {
                     "name": sp_name,
+                    "kind": obj_kind.lower(),
                     "schemaName": sp_schema,
                     "qualifiedName": sp_qname,
                     "tableOps": ops,
@@ -661,15 +827,49 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
                     "snippet": _sql_snippet(start_line, end_line),
                 }
             )
+            continue
+
+        if obj_kind == "TRIGGER":
+            tr_schema, tr_name, tr_qname, next_p, _exp = _parse_qualified_name(stmt, pos, current_schema)
+            on_pos = next((k for k in range(next_p, len(stmt)) if stmt[k].upper == "ON"), -1)
+            if tr_name and on_pos != -1:
+                tbl_schema, tbl_name, tbl_qname, after_tbl, _texp = _parse_qualified_name(stmt, on_pos + 1, tr_schema)
+                timing = next((u for u in ups[next_p:on_pos] if u in ("BEFORE", "AFTER", "INSTEAD")), "AFTER")
+                events = [u for u in ups[next_p:on_pos] if u in ("INSERT", "UPDATE", "DELETE")]
+                ops = _extract_table_ops_from_tokens(stmt[after_tbl:], default_schema=tbl_schema)
+                triggers.append(
+                    {
+                        "name": tr_name,
+                        "schemaName": tr_schema,
+                        "qualifiedName": tr_qname,
+                        "table": tbl_name,
+                        "tableSchema": tbl_schema,
+                        "qualifiedTable": tbl_qname,
+                        "timing": timing,
+                        "events": events,
+                        "tableOps": ops,
+                        "sourceFile": src_name,
+                        "startLine": start_line,
+                        "endLine": end_line,
+                        "snippet": _sql_snippet(start_line, end_line),
+                    }
+                )
+            continue
+
+        if obj_kind not in ("SCHEMA", "TABLE", "INDEX"):
+            unsupported_statements.append({"keyword": f"CREATE {obj_kind}", "line": start_line, "snippet": stmt_sql[:80]})
 
     return {
-        "status": "ok" if (tables or views or procedures or indexes) else "empty",
+        "status": "ok" if (tables or views or procedures or indexes or triggers or foreign_keys) else "empty",
         "file": src_name,
+        "dialect": dialect or "ansi",
         "schemas": schemas,
         "tables": tables,
         "foreignKeys": foreign_keys,
         "indexes": indexes,
         "views": views,
         "procedures": procedures,
+        "triggers": triggers,
+        "unsupportedStatements": unsupported_statements[:30],
         "diagnostics": diagnostics,
     }

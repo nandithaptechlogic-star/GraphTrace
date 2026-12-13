@@ -150,10 +150,16 @@ def parse_cobol_program(
 
     copybooks = []
     seen_cb = set()
+    extra_constructs = list(parsed.get("unsupportedConstructs") or [])
+    seen_diag = {(c.get("kind"), c.get("line")) for c in extra_constructs}
+
     for idx, ln in enumerate(raw_lines, 1):
         if len(ln) >= 7 and ln[6] in ("*", "/"):
             continue
-        m = re.search(r"""\bCOPY\s+['"]?([A-Za-z0-9\-_]+?)(?:\.cpy)?['"]?(?:\s|\.|$)""", ln, flags=re.IGNORECASE)
+        code_ln = ln[6:72] if fmt == "FIXED" and len(ln) > 6 else ln
+        upper_ln = code_ln.upper()
+
+        m = re.search(r"""\bCOPY\s+['"]?([A-Za-z0-9\-_]+?)(?:\.cpy)?['"]?(?:\s|\.|$)""", code_ln, flags=re.IGNORECASE)
         if m:
             cb_name = m.group(1).upper()
             if cb_name not in seen_cb:
@@ -164,8 +170,52 @@ def parse_cobol_program(
                         "name": cb_name,
                         "sourceFile": f"{cb_name}.cpy",
                         "startLine": idx,
+                        "replacing": "REPLACING" in upper_ln,
                         "snippet": ln.rstrip(),
                     }
                 )
+
+        if re.search(r"\bEXEC\s+CICS\b", upper_ln) and ("EXEC_CICS", idx) not in seen_diag:
+            seen_diag.add(("EXEC_CICS", idx))
+            extra_constructs.append(
+                {
+                    "kind": "EXEC_CICS",
+                    "line": idx,
+                    "evidence": code_ln.strip()[:100],
+                    "reason": "Embedded EXEC CICS transaction/control block is outside ProLeap static dependency extraction.",
+                }
+            )
+        elif re.search(r"\bEXEC\s+SQLIMS\b", upper_ln) and ("EXEC_SQLIMS", idx) not in seen_diag:
+            seen_diag.add(("EXEC_SQLIMS", idx))
+            extra_constructs.append(
+                {
+                    "kind": "EXEC_SQLIMS",
+                    "line": idx,
+                    "evidence": code_ln.strip()[:100],
+                    "reason": "Embedded IMS DL/I EXEC SQLIMS block is outside ProLeap/ANSI SQL extraction.",
+                }
+            )
+        if re.search(r"\bALTER\s+[A-Z0-9\-]+\s+TO\s+(?:PROCEED\s+TO\s+)?[A-Z0-9\-]+", upper_ln) and ("ALTER_STATEMENT", idx) not in seen_diag:
+            seen_diag.add(("ALTER_STATEMENT", idx))
+            extra_constructs.append(
+                {
+                    "kind": "ALTER_STATEMENT",
+                    "line": idx,
+                    "evidence": code_ln.strip()[:100],
+                    "reason": "Dynamic COBOL ALTER control-flow modification cannot be statically guaranteed.",
+                }
+            )
+        if re.search(r"\bGO\s+TO\b.*\bDEPENDING\s+ON\b", upper_ln) and ("GOTO_DEPENDING", idx) not in seen_diag:
+            seen_diag.add(("GOTO_DEPENDING", idx))
+            extra_constructs.append(
+                {
+                    "kind": "GOTO_DEPENDING",
+                    "line": idx,
+                    "evidence": code_ln.strip()[:100],
+                    "reason": "Computed GO TO ... DEPENDING ON branch target depends on runtime index value.",
+                }
+            )
+
     parsed["copybooks"] = copybooks
+    parsed["unsupportedConstructs"] = extra_constructs
     return parsed

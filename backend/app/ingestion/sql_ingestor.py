@@ -30,6 +30,7 @@ def ingest_parsed_sql(
     indexes = parsed_sql.get("indexes") or []
     views = parsed_sql.get("views") or []
     procs = parsed_sql.get("procedures") or []
+    triggers = parsed_sql.get("triggers") or []
     meta = project_meta or {}
     proj = project_name.strip().upper() if project_name and project_name.strip() else None
     id_prefix = f"{proj}:" if proj else ""
@@ -169,6 +170,50 @@ def ingest_parsed_sql(
                 proc_read_rows.append(row)
             else:
                 proc_write_rows.append(row)
+
+    trigger_rows = []
+    trigger_read_rows = []
+    trigger_write_rows = []
+    for tr in triggers:
+        tr_schema = str(tr.get("schemaName") or tr.get("tableSchema") or "DEFAULT").upper()
+        tr_name = str(tr["name"]).upper()
+        tr_q = str(tr.get("qualifiedName") or f"{tr_schema}.{tr_name}").upper()
+        tbl_q = str(tr.get("qualifiedTable") or f"{tr_schema}.{tr['table']}").upper()
+        tr_id = f"trig:{id_prefix}{tr_q}"
+        tbl_id = f"table:{id_prefix}{tbl_q}"
+        sys_name = (proj or explicit_system or tr_schema or "DATABASE-SCHEMA").upper()
+        trigger_rows.append(
+            {
+                "id": tr_id,
+                "name": tr_name,
+                "schemaName": tr_schema,
+                "qualifiedName": tr_q,
+                "tableId": tbl_id,
+                "tableName": str(tr["table"]).upper(),
+                "qualifiedTable": tbl_q,
+                "timing": tr.get("timing"),
+                "events": tr.get("events") or [],
+                "sysId": f"sys:{sys_name}",
+                "sysName": sys_name,
+                "startLine": tr.get("startLine"),
+                "endLine": tr.get("endLine"),
+                "snippet": tr.get("snippet"),
+            }
+        )
+        for op in tr.get("tableOps") or []:
+            dep_q = str(op.get("qualifiedName") or f"{tr_schema}.{op['table']}").upper()
+            row = {
+                "trId": tr_id,
+                "tid": f"table:{id_prefix}{dep_q}",
+                "tname": str(op["table"]).upper(),
+                "tschema": str(op.get("schemaName") or tr_schema).upper(),
+                "tqname": dep_q,
+                "startLine": tr.get("startLine"),
+            }
+            if op["operation"] == "READS":
+                trigger_read_rows.append(row)
+            else:
+                trigger_write_rows.append(row)
 
     with db.write_session() as session:
         with session.begin_transaction() as tx:
@@ -333,12 +378,56 @@ def ingest_parsed_sql(
                         source_file=source_file,
                         rows=op_rows,
                     )
+            if trigger_rows:
+                tx.run(
+                    """
+                    UNWIND $rows AS row
+                    MERGE (tr:Trigger {id: row.id})
+                    SET tr.name = row.name,
+                        tr.schemaName = row.schemaName,
+                        tr.qualifiedName = row.qualifiedName,
+                        tr.tableName = row.tableName,
+                        tr.timing = row.timing,
+                        tr.events = row.events,
+                        tr.systemName = row.sysName,
+                        tr.projectName = coalesce($proj, row.sysName),
+                        tr.sourceFile = $source_file,
+                        tr.startLine = row.startLine,
+                        tr.endLine = row.endLine,
+                        tr.snippet = row.snippet,
+                        tr.extractionMethod = 'cognivex-sql-ddl:1.1',
+                        tr.nodeType = 'Trigger'
+                    MERGE (t:Table {id: row.tableId})
+                    ON CREATE SET t.name = row.tableName, t.schemaName = row.schemaName,
+                                  t.qualifiedName = row.qualifiedTable, t.nodeType = 'Table'
+                    MERGE (t)-[:HAS_TRIGGER]->(tr)
+                    """,
+                    source_file=source_file,
+                    proj=proj,
+                    rows=trigger_rows,
+                )
+            for rel_type, op_rows in (("READS", trigger_read_rows), ("WRITES", trigger_write_rows)):
+                if op_rows:
+                    tx.run(
+                        f"""
+                        UNWIND $rows AS row
+                        MATCH (tr:Trigger {{id: row.trId}})
+                        MERGE (t:Table {{id: row.tid}})
+                        ON CREATE SET t.name = row.tname, t.schemaName = row.tschema,
+                                      t.qualifiedName = row.tqname, t.nodeType = 'Table'
+                        MERGE (tr)-[r:{rel_type}]->(t)
+                        SET r.sourceFile = $source_file, r.startLine = row.startLine, r.relationshipOrigin = 'declared_ddl'
+                        """,
+                        source_file=source_file,
+                        rows=op_rows,
+                    )
             tx.commit()
 
     invalidate_graph_cache()
     return {
         "file": source_file,
         "language": "SQL_DDL",
+        "dialect": parsed_sql.get("dialect") or "ansi",
         "status": "ok",
         "counts": {
             "tables": len(table_rows),
@@ -346,6 +435,8 @@ def ingest_parsed_sql(
             "foreignKeys": len(fk_rows),
             "views": len(view_rows),
             "procedures": len(proc_rows),
+            "triggers": len(trigger_rows),
         },
+        "unsupportedStatements": parsed_sql.get("unsupportedStatements") or [],
         "diagnostics": parsed_sql.get("diagnostics") or [],
     }
