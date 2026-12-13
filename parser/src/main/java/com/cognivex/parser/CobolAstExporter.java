@@ -6,11 +6,9 @@ import io.proleap.cobol.asg.metamodel.ASGElement;
 import io.proleap.cobol.asg.metamodel.CompilationUnit;
 import io.proleap.cobol.asg.metamodel.Program;
 import io.proleap.cobol.asg.metamodel.ProgramUnit;
-import io.proleap.cobol.asg.metamodel.Scope;
 import io.proleap.cobol.asg.metamodel.call.Call;
 import io.proleap.cobol.asg.metamodel.call.DataDescriptionEntryCall;
 import io.proleap.cobol.asg.metamodel.call.FileControlEntryCall;
-import io.proleap.cobol.asg.metamodel.call.ProcedureCall;
 import io.proleap.cobol.asg.metamodel.call.SectionCall;
 import io.proleap.cobol.asg.metamodel.data.DataDivision;
 import io.proleap.cobol.asg.metamodel.data.datadescription.DataDescriptionEntry;
@@ -39,30 +37,47 @@ import io.proleap.cobol.asg.metamodel.procedure.perform.PerformStatement;
 import io.proleap.cobol.asg.metamodel.procedure.read.ReadStatement;
 import io.proleap.cobol.asg.metamodel.procedure.rewrite.RewriteStatement;
 import io.proleap.cobol.asg.metamodel.procedure.write.WriteStatement;
+import io.proleap.cobol.asg.metamodel.valuestmt.LiteralValueStmt;
+import io.proleap.cobol.asg.metamodel.valuestmt.ValueStmt;
 import io.proleap.cobol.asg.params.CobolParserParams;
 import io.proleap.cobol.asg.params.impl.CobolParserParamsImpl;
 import io.proleap.cobol.asg.runner.impl.CobolParserRunnerImpl;
 import io.proleap.cobol.preprocessor.CobolPreprocessor.CobolSourceFormatEnum;
+import org.antlr.v4.runtime.CharStream;
+import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.ParserRuleContext;
+import org.antlr.v4.runtime.misc.Interval;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Parses a COBOL source file using ProLeap's ANTLR4-backed ASG parser and
- * writes normalized JSON with source line provenance to stdout.
+ * Parses a COBOL source file using ProLeap's ANTLR4-backed ASG parser and writes
+ * normalized JSON preserving original vs. expanded line provenance, operator whitespace,
+ * dynamic CALL separation, and ordered PERFORM THRU control-flow ranges.
  */
 public class CobolAstExporter {
 
     private static final ObjectMapper MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    private static final Pattern COPY_START_RE = Pattern.compile("\\bCOPY\\s+['\"]?([A-Za-z0-9_\\-]+)['\"]?", Pattern.CASE_INSENSITIVE);
+    private static final List<String> COPY_EXTENSIONS = Arrays.asList(".cpy", ".CPY", ".cbl", ".CBL", ".cob", ".COB", "");
+
+    private record OrigLine(String sourceFile, int originalLine, String normalized, boolean ambiguous) {}
+    private record SourceLoc(String sourceFile, Integer originalLine, boolean available, int expandedLine) {}
 
     public static void main(String[] args) throws Exception {
         String filePath = null;
@@ -118,7 +133,7 @@ public class CobolAstExporter {
             params.setCopyBookDirectories(copyDirs);
 
             Program program = new CobolParserRunnerImpl().analyzeFile(inputFile, format, params);
-            Map<String, Object> output = extractProgram(program, inputFile, format);
+            Map<String, Object> output = extractProgram(program, inputFile, copyDirs, format);
             System.out.println(MAPPER.writeValueAsString(output));
         } catch (Throwable ex) {
             emitError(inputFile.getName(), ex.getClass().getSimpleName() + ": " + ex.getMessage(), 2);
@@ -135,7 +150,12 @@ public class CobolAstExporter {
         System.exit(exitCode);
     }
 
-    private static Map<String, Object> extractProgram(Program program, File inputFile, CobolSourceFormatEnum format) {
+    private static Map<String, Object> extractProgram(
+            Program program,
+            File inputFile,
+            List<File> copyDirs,
+            CobolSourceFormatEnum format
+    ) throws IOException {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("status", "ok");
         root.put("file", inputFile.getName());
@@ -151,6 +171,11 @@ public class CobolAstExporter {
 
         CompilationUnit unit = units.get(0);
         ProgramUnit pu = unit.getProgramUnit();
+        CommonTokenStream tokens = unit.getTokens();
+        List<String> unitLines = unit.getLines() != null ? unit.getLines() : Collections.emptyList();
+        List<String> rawLines = Files.readAllLines(inputFile.toPath(), StandardCharsets.UTF_8);
+
+        Map<Integer, SourceLoc> sourceMap = buildSourceMap(inputFile, copyDirs, format, unitLines);
 
         String programId = inputFile.getName().replaceFirst("\\.[^.]+$", "").toUpperCase();
         String author = null;
@@ -160,17 +185,20 @@ public class CobolAstExporter {
                 programId = idDiv.getProgramIdParagraph().getName().trim().toUpperCase();
             }
             if (idDiv.getAuthorParagraph() != null && idDiv.getAuthorParagraph().getCtx() != null) {
-                author = cleanText(idDiv.getAuthorParagraph().getCtx().getText())
+                author = cleanText(extractExpression(idDiv.getAuthorParagraph().getCtx(), tokens))
                         .replace("*>CE", "")
                         .replaceFirst("(?i)^AUTHOR\\.?\\s*", "")
-                        .replaceAll("\\.$", "")
+                        .trim()
+                        .replaceAll("\\.+$", "")
                         .trim();
             }
         }
-        List<String> unitLines = unit.getLines() != null ? unit.getLines() : Collections.emptyList();
         root.put("programId", programId);
         root.put("author", author);
-        root.put("lineCount", unitLines.size());
+        root.put("lineCount", rawLines.size());
+        root.put("expandedLineCount", unitLines.size());
+
+        String mainFileName = inputFile.getName();
 
         List<Map<String, Object>> files = new ArrayList<>();
         Map<String, String> recordToFile = new LinkedHashMap<>();
@@ -186,10 +214,12 @@ public class CobolAstExporter {
                     String assignedTo = null;
                     if (fce.getAssignClause() != null && fce.getAssignClause().getToValueStmt() != null) {
                         Object val = fce.getAssignClause().getToValueStmt().getValue();
-                        assignedTo = val != null ? stripQuotes(val.toString()) : stripQuotes(fce.getAssignClause().getToValueStmt().getCtx().getText());
+                        assignedTo = val != null
+                                ? stripQuotes(val.toString())
+                                : stripQuotes(extractExpression(fce.getAssignClause().getToValueStmt().getCtx(), tokens));
                     }
                     fileMap.put("assignedTo", assignedTo);
-                    attachLines(fileMap, fce.getCtx());
+                    attachLines(fileMap, fce.getCtx(), unitLines, sourceMap, mainFileName);
                     files.add(fileMap);
                 }
             }
@@ -211,17 +241,17 @@ public class CobolAstExporter {
                             recordToFile.put(safeUpper(dde.getName()), fdName);
                         }
                     }
-                    collectVariables(fde, "FILE", fdName, variables, variableUsages, seenVarKeys, seenUsageKeys);
+                    collectVariables(fde, "FILE", fdName, variables, variableUsages, seenVarKeys, seenUsageKeys, unitLines, sourceMap, mainFileName);
                 }
             }
             if (dataDiv.getWorkingStorageSection() != null) {
-                collectVariables(dataDiv.getWorkingStorageSection(), "WORKING-STORAGE", null, variables, variableUsages, seenVarKeys, seenUsageKeys);
+                collectVariables(dataDiv.getWorkingStorageSection(), "WORKING-STORAGE", null, variables, variableUsages, seenVarKeys, seenUsageKeys, unitLines, sourceMap, mainFileName);
             }
             if (dataDiv.getLinkageSection() != null) {
-                collectVariables(dataDiv.getLinkageSection(), "LINKAGE", null, variables, variableUsages, seenVarKeys, seenUsageKeys);
+                collectVariables(dataDiv.getLinkageSection(), "LINKAGE", null, variables, variableUsages, seenVarKeys, seenUsageKeys, unitLines, sourceMap, mainFileName);
             }
             if (dataDiv.getLocalStorageSection() != null) {
-                collectVariables(dataDiv.getLocalStorageSection(), "LOCAL-STORAGE", null, variables, variableUsages, seenVarKeys, seenUsageKeys);
+                collectVariables(dataDiv.getLocalStorageSection(), "LOCAL-STORAGE", null, variables, variableUsages, seenVarKeys, seenUsageKeys, unitLines, sourceMap, mainFileName);
             }
         }
 
@@ -235,26 +265,38 @@ public class CobolAstExporter {
 
         ProcedureDivision procDiv = pu.getProcedureDivision();
         if (procDiv != null) {
+            List<String> orderedSections = new ArrayList<>();
+            List<String> orderedParagraphs = new ArrayList<>();
+            for (Section sec : procDiv.getSections()) {
+                orderedSections.add(safeUpper(sec.getName()));
+                for (Paragraph para : sec.getParagraphs()) {
+                    orderedParagraphs.add(safeUpper(para.getName()));
+                }
+            }
+            for (Paragraph para : procDiv.getRootParagraphs()) {
+                orderedParagraphs.add(safeUpper(para.getName()));
+            }
+
             for (Section sec : procDiv.getSections()) {
                 Map<String, Object> secMap = new LinkedHashMap<>();
                 String secName = safeUpper(sec.getName());
                 secMap.put("name", secName);
-                attachLines(secMap, sec.getCtx(), unitLines);
+                attachLines(secMap, sec.getCtx(), unitLines, sourceMap, mainFileName);
                 sections.add(secMap);
 
                 for (Paragraph para : sec.getParagraphs()) {
-                    extractParagraph(para, secName, paragraphs, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                    extractParagraph(para, secName, paragraphs, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
                 }
                 for (Statement stmt : sec.getStatements()) {
-                    extractStatement(stmt, secName, null, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                    extractStatement(stmt, secName, null, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
                 }
             }
 
             for (Paragraph para : procDiv.getRootParagraphs()) {
-                extractParagraph(para, null, paragraphs, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                extractParagraph(para, null, paragraphs, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
             }
             for (Statement stmt : procDiv.getStatements()) {
-                extractStatement(stmt, null, null, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                extractStatement(stmt, null, null, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
             }
         }
 
@@ -271,6 +313,167 @@ public class CobolAstExporter {
         return root;
     }
 
+    private static Map<Integer, SourceLoc> buildSourceMap(
+            File inputFile,
+            List<File> copyDirs,
+            CobolSourceFormatEnum format,
+            List<String> unitLines
+    ) throws IOException {
+        List<OrigLine> expandedStream = new ArrayList<>();
+        Set<Path> stack = new HashSet<>();
+        expandFileRecursively(inputFile.toPath(), copyDirs, format, false, stack, expandedStream);
+
+        Map<Integer, SourceLoc> map = new LinkedHashMap<>();
+        int origIdx = 0;
+        for (int u = 0; u < unitLines.size(); u++) {
+            int expLineNo = u + 1;
+            String uNorm = normalizeLine(unitLines.get(u), format);
+
+            if (origIdx < expandedStream.size()) {
+                OrigLine direct = expandedStream.get(origIdx);
+                if (linesEquivalent(uNorm, direct.normalized())) {
+                    map.put(expLineNo, new SourceLoc(direct.sourceFile(), direct.originalLine(), !direct.ambiguous(), expLineNo));
+                    origIdx++;
+                    continue;
+                }
+
+                // Bounded lookahead to re-synchronize across inserted/dropped blank or COPY-directive lines
+                int matchedOffset = -1;
+                int maxLook = Math.min(8, expandedStream.size() - origIdx);
+                for (int k = 1; k < maxLook; k++) {
+                    if (linesEquivalent(uNorm, expandedStream.get(origIdx + k).normalized())) {
+                        matchedOffset = k;
+                        break;
+                    }
+                }
+                if (matchedOffset > 0) {
+                    origIdx += matchedOffset;
+                    OrigLine matched = expandedStream.get(origIdx);
+                    map.put(expLineNo, new SourceLoc(matched.sourceFile(), matched.originalLine(), !matched.ambiguous(), expLineNo));
+                    origIdx++;
+                    continue;
+                }
+            }
+            // Do not guess an original line when alignment fails or COPY REPLACING altered text
+            map.put(expLineNo, new SourceLoc(null, null, false, expLineNo));
+        }
+        return map;
+    }
+
+    private static void expandFileRecursively(
+            Path filePath,
+            List<File> copyDirs,
+            CobolSourceFormatEnum format,
+            boolean forceAmbiguous,
+            Set<Path> stack,
+            List<OrigLine> out
+    ) throws IOException {
+        Path canonical = filePath.toAbsolutePath().normalize();
+        if (!stack.add(canonical)) {
+            return;
+        }
+        try {
+            List<String> rawLines = Files.readAllLines(canonical, StandardCharsets.UTF_8);
+            String fname = canonical.getFileName().toString();
+            int i = 0;
+            while (i < rawLines.size()) {
+                String raw = rawLines.get(i);
+                int lineNum = i + 1;
+                if (!isCommentLine(raw, format)) {
+                    Matcher m = COPY_START_RE.matcher(stripSequenceAndIndicator(raw, format));
+                    if (m.find()) {
+                        String cbName = m.group(1).toUpperCase();
+                        StringBuilder copyStmt = new StringBuilder(raw);
+                        int j = i;
+                        while (!copyStmt.toString().contains(".") && j + 1 < rawLines.size()) {
+                            j++;
+                            copyStmt.append(" ").append(rawLines.get(j));
+                        }
+                        boolean hasReplacing = copyStmt.toString().toUpperCase().contains("REPLACING");
+                        File resolvedCb = findCopybook(cbName, copyDirs);
+                        if (resolvedCb != null) {
+                            expandFileRecursively(
+                                    resolvedCb.toPath(),
+                                    copyDirs,
+                                    format,
+                                    forceAmbiguous || hasReplacing,
+                                    stack,
+                                    out
+                            );
+                        } else {
+                            out.add(new OrigLine(fname, lineNum, normalizeLine(raw, format), true));
+                        }
+                        i = j + 1;
+                        continue;
+                    }
+                }
+                out.add(new OrigLine(fname, lineNum, normalizeLine(raw, format), forceAmbiguous));
+                i++;
+            }
+        } finally {
+            stack.remove(canonical);
+        }
+    }
+
+    private static File findCopybook(String copybookName, List<File> copyDirs) {
+        for (File dir : copyDirs) {
+            for (String ext : COPY_EXTENSIONS) {
+                File exact = new File(dir, copybookName + ext);
+                if (exact.exists() && exact.isFile()) return exact;
+                File lower = new File(dir, copybookName.toLowerCase() + ext);
+                if (lower.exists() && lower.isFile()) return lower;
+            }
+            File[] entries = dir.listFiles();
+            if (entries != null) {
+                for (File f : entries) {
+                    if (!f.isFile()) continue;
+                    String fn = f.getName();
+                    for (String ext : COPY_EXTENSIONS) {
+                        if (fn.equalsIgnoreCase(copybookName + ext)) {
+                            return f;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isCommentLine(String raw, CobolSourceFormatEnum format) {
+        if (format == CobolSourceFormatEnum.FIXED && raw.length() >= 7) {
+            char ind = raw.charAt(6);
+            if (ind == '*' || ind == '/') return true;
+        }
+        return raw.trim().startsWith("*>");
+    }
+
+    private static String stripSequenceAndIndicator(String raw, CobolSourceFormatEnum format) {
+        if (format == CobolSourceFormatEnum.FIXED && raw.length() >= 7) {
+            return raw.substring(6);
+        }
+        return raw;
+    }
+
+    private static String normalizeLine(String raw, CobolSourceFormatEnum format) {
+        String s = raw == null ? "" : raw;
+        if (format == CobolSourceFormatEnum.FIXED && s.length() > 6) {
+            s = s.substring(6);
+        }
+        s = s.trim();
+        if (s.startsWith("*>")) {
+            s = s.substring(2).trim();
+        } else if (s.startsWith("*") || s.startsWith("/")) {
+            s = s.substring(1).trim();
+        }
+        return s.replaceAll("\\s+", " ").toUpperCase();
+    }
+
+    private static boolean linesEquivalent(String a, String b) {
+        if (a.equals(b)) return true;
+        if (a.isEmpty() || b.isEmpty()) return a.isEmpty() && b.isEmpty();
+        return a.replace(" ", "").equals(b.replace(" ", ""));
+    }
+
     private static void collectVariables(
             DataDescriptionEntryContainer container,
             String storageSection,
@@ -278,7 +481,10 @@ public class CobolAstExporter {
             List<Map<String, Object>> variables,
             List<Map<String, Object>> variableUsages,
             Set<String> seenVarKeys,
-            Set<String> seenUsageKeys
+            Set<String> seenUsageKeys,
+            List<String> unitLines,
+            Map<Integer, SourceLoc> sourceMap,
+            String mainFileName
     ) {
         for (DataDescriptionEntry dde : container.getDataDescriptionEntries()) {
             String rawName = dde.getName();
@@ -310,7 +516,7 @@ public class CobolAstExporter {
                 }
                 varMap.put("picture", picture);
                 varMap.put("redefines", redefines);
-                attachLines(varMap, dde.getCtx());
+                attachLines(varMap, dde.getCtx(), unitLines, sourceMap, mainFileName);
                 variables.add(varMap);
             }
 
@@ -325,7 +531,7 @@ public class CobolAstExporter {
                             u.put("variable", varName);
                             u.put("section", sc.section);
                             u.put("paragraph", sc.paragraph);
-                            attachLines(u, call.getCtx());
+                            attachLines(u, call.getCtx(), unitLines, sourceMap, mainFileName);
                             variableUsages.add(u);
                         }
                     }
@@ -344,17 +550,22 @@ public class CobolAstExporter {
             List<Map<String, Object>> businessRules,
             List<Map<String, Object>> unsupported,
             Map<String, String> recordToFile,
-            List<String> unitLines
+            List<String> unitLines,
+            CommonTokenStream tokens,
+            Map<Integer, SourceLoc> sourceMap,
+            String mainFileName,
+            List<String> orderedSections,
+            List<String> orderedParagraphs
     ) {
         String paraName = safeUpper(para.getName());
         Map<String, Object> paraMap = new LinkedHashMap<>();
         paraMap.put("name", paraName);
         paraMap.put("section", sectionName);
-        attachLines(paraMap, para.getCtx(), unitLines);
+        attachLines(paraMap, para.getCtx(), unitLines, sourceMap, mainFileName);
         paragraphs.add(paraMap);
 
         for (Statement stmt : para.getStatements()) {
-            extractStatement(stmt, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+            extractStatement(stmt, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
         }
     }
 
@@ -368,41 +579,112 @@ public class CobolAstExporter {
             List<Map<String, Object>> businessRules,
             List<Map<String, Object>> unsupported,
             Map<String, String> recordToFile,
-            List<String> unitLines
+            List<String> unitLines,
+            CommonTokenStream tokens,
+            Map<Integer, SourceLoc> sourceMap,
+            String mainFileName,
+            List<String> orderedSections,
+            List<String> orderedParagraphs
     ) {
         if (stmt instanceof CallStatement callStmt) {
-            String target = null;
-            if (callStmt.getProgramValueStmt() != null) {
-                Object val = callStmt.getProgramValueStmt().getValue();
-                target = val != null ? stripQuotes(val.toString()) : stripQuotes(callStmt.getProgramValueStmt().getCtx().getText());
-            }
-            if (target != null && !target.isBlank()) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("targetProgram", safeUpper(target));
-                m.put("section", sectionName);
-                m.put("paragraph", paraName);
-                attachLines(m, callStmt.getCtx(), unitLines);
-                calls.add(m);
+            ValueStmt progVal = callStmt.getProgramValueStmt();
+            if (progVal != null) {
+                boolean isStaticLiteral = progVal instanceof LiteralValueStmt;
+                Object val = progVal.getValue();
+                if (isStaticLiteral && val != null && !val.toString().isBlank()) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("callKind", "static");
+                    m.put("resolutionStatus", "static_literal");
+                    m.put("targetProgram", safeUpper(stripQuotes(val.toString())));
+                    m.put("section", sectionName);
+                    m.put("paragraph", paraName);
+                    attachLines(m, callStmt.getCtx(), unitLines, sourceMap, mainFileName);
+                    calls.add(m);
+                } else {
+                    String expr = safeUpper(stripQuotes(extractExpression(progVal.getCtx(), tokens)));
+                    if (expr != null && !expr.isBlank()) {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("callKind", "dynamic");
+                        m.put("resolutionStatus", "dynamic_unresolved");
+                        m.put("targetProgram", null);
+                        m.put("targetExpression", expr);
+                        m.put("section", sectionName);
+                        m.put("paragraph", paraName);
+                        attachLines(m, callStmt.getCtx(), unitLines, sourceMap, mainFileName);
+                        calls.add(m);
+                    }
+                }
             }
         } else if (stmt instanceof PerformStatement perfStmt) {
             PerformProcedureStatement pps = perfStmt.getPerformProcedureStatement();
-            if (pps != null && pps.getCalls() != null) {
-                for (Call c : pps.getCalls()) {
-                    Call unwrapped = c.unwrap();
-                    String targetName = safeUpper(unwrapped.getName());
-                    String targetType = (unwrapped instanceof SectionCall) ? "SECTION" : "PARAGRAPH";
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("target", targetName);
-                    m.put("targetType", targetType);
-                    m.put("section", sectionName);
-                    m.put("paragraph", paraName);
-                    attachLines(m, perfStmt.getCtx(), unitLines);
-                    performs.add(m);
+            if (pps != null && pps.getCalls() != null && !pps.getCalls().isEmpty()) {
+                String perfExpr = extractExpression(pps.getCtx(), tokens).toUpperCase();
+                boolean isThru = perfExpr.matches(".*\\b(?:THRU|THROUGH)\\b.*");
+
+                if (isThru && pps.getCalls().size() >= 2) {
+                    Call startUnwrapped = pps.getCalls().get(0).unwrap();
+                    Call endUnwrapped = pps.getCalls().get(pps.getCalls().size() - 1).unwrap();
+                    boolean isSectionRange = startUnwrapped instanceof SectionCall;
+                    String targetType = isSectionRange ? "SECTION" : "PARAGRAPH";
+                    String startName = safeUpper(startUnwrapped.getName());
+                    String endName = safeUpper(endUnwrapped.getName());
+
+                    List<String> pool = isSectionRange ? orderedSections : orderedParagraphs;
+                    int idxStart = pool.indexOf(startName);
+                    int idxEnd = pool.indexOf(endName);
+
+                    if (idxStart >= 0 && idxEnd >= idxStart) {
+                        for (int k = idxStart; k <= idxEnd; k++) {
+                            String tgt = pool.get(k);
+                            Map<String, Object> m = new LinkedHashMap<>();
+                            m.put("target", tgt);
+                            m.put("targetType", targetType);
+                            m.put("performKind", "thru_range");
+                            m.put("rangeStart", startName);
+                            m.put("rangeEnd", endName);
+                            m.put("isRangeEndpoint", k == idxStart || k == idxEnd);
+                            m.put("resolutionStatus", "resolved_range");
+                            m.put("section", sectionName);
+                            m.put("paragraph", paraName);
+                            attachLines(m, perfStmt.getCtx(), unitLines, sourceMap, mainFileName);
+                            performs.add(m);
+                        }
+                    } else {
+                        for (Call c : pps.getCalls()) {
+                            Call unwrapped = c.unwrap();
+                            Map<String, Object> m = new LinkedHashMap<>();
+                            m.put("target", safeUpper(unwrapped.getName()));
+                            m.put("targetType", (unwrapped instanceof SectionCall) ? "SECTION" : "PARAGRAPH");
+                            m.put("performKind", "thru_range");
+                            m.put("rangeStart", startName);
+                            m.put("rangeEnd", endName);
+                            m.put("isRangeEndpoint", true);
+                            m.put("resolutionStatus", "thru_range_unresolved");
+                            m.put("section", sectionName);
+                            m.put("paragraph", paraName);
+                            attachLines(m, perfStmt.getCtx(), unitLines, sourceMap, mainFileName);
+                            performs.add(m);
+                        }
+                    }
+                } else {
+                    for (Call c : pps.getCalls()) {
+                        Call unwrapped = c.unwrap();
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("target", safeUpper(unwrapped.getName()));
+                        m.put("targetType", (unwrapped instanceof SectionCall) ? "SECTION" : "PARAGRAPH");
+                        m.put("performKind", "single");
+                        m.put("isRangeEndpoint", true);
+                        m.put("resolutionStatus", "resolved");
+                        m.put("section", sectionName);
+                        m.put("paragraph", paraName);
+                        attachLines(m, perfStmt.getCtx(), unitLines, sourceMap, mainFileName);
+                        performs.add(m);
+                    }
                 }
             }
             if (perfStmt.getPerformInlineStatement() != null && perfStmt.getPerformInlineStatement().getStatements() != null) {
                 for (Statement inner : perfStmt.getPerformInlineStatement().getStatements()) {
-                    extractStatement(inner, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                    extractStatement(inner, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
                 }
             }
         } else if (stmt instanceof ReadStatement readStmt) {
@@ -413,17 +695,17 @@ public class CobolAstExporter {
                 m.put("file", fileName);
                 m.put("section", sectionName);
                 m.put("paragraph", paraName);
-                attachLines(m, readStmt.getCtx(), unitLines);
+                attachLines(m, readStmt.getCtx(), unitLines, sourceMap, mainFileName);
                 fileOps.add(m);
             }
             if (readStmt.getAtEnd() != null) {
                 for (Statement s : readStmt.getAtEnd().getStatements()) {
-                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
                 }
             }
             if (readStmt.getNotAtEndPhrase() != null) {
                 for (Statement s : readStmt.getNotAtEndPhrase().getStatements()) {
-                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
                 }
             }
         } else if (stmt instanceof WriteStatement writeStmt) {
@@ -434,7 +716,7 @@ public class CobolAstExporter {
                 m.put("file", fileName);
                 m.put("section", sectionName);
                 m.put("paragraph", paraName);
-                attachLines(m, writeStmt.getCtx(), unitLines);
+                attachLines(m, writeStmt.getCtx(), unitLines, sourceMap, mainFileName);
                 fileOps.add(m);
             }
         } else if (stmt instanceof RewriteStatement rewriteStmt) {
@@ -445,48 +727,48 @@ public class CobolAstExporter {
                 m.put("file", fileName);
                 m.put("section", sectionName);
                 m.put("paragraph", paraName);
-                attachLines(m, rewriteStmt.getCtx(), unitLines);
+                attachLines(m, rewriteStmt.getCtx(), unitLines, sourceMap, mainFileName);
                 fileOps.add(m);
             }
         } else if (stmt instanceof IfStatement ifStmt) {
             if (ifStmt.getCondition() != null && ifStmt.getCondition().getCtx() != null) {
-                String cond = normalizeWs(ifStmt.getCondition().getCtx().getText());
+                String cond = normalizeWs(extractExpression(ifStmt.getCondition().getCtx(), tokens));
                 if (!cond.isBlank()) {
                     Map<String, Object> rule = new LinkedHashMap<>();
                     rule.put("kind", "IF");
                     rule.put("condition", cond);
                     rule.put("section", sectionName);
                     rule.put("paragraph", paraName);
-                    attachLines(rule, ifStmt.getCtx(), unitLines);
+                    attachLines(rule, ifStmt.getCtx(), unitLines, sourceMap, mainFileName);
                     businessRules.add(rule);
                 }
             }
             if (ifStmt.getThen() != null) {
                 for (Statement s : ifStmt.getThen().getStatements()) {
-                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
                 }
             }
             if (ifStmt.getElse() != null) {
                 for (Statement s : ifStmt.getElse().getStatements()) {
-                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
                 }
             }
         } else if (stmt instanceof EvaluateStatement evalStmt) {
             String subject = evalStmt.getSelect() != null && evalStmt.getSelect().getCtx() != null
-                    ? normalizeWs(evalStmt.getSelect().getCtx().getText())
+                    ? normalizeWs(extractExpression(evalStmt.getSelect().getCtx(), tokens))
                     : "EVALUATE";
             List<String> branches = new ArrayList<>();
             for (WhenPhrase wp : evalStmt.getWhenPhrases()) {
                 if (wp.getCtx() != null) {
-                    branches.add(normalizeWs(wp.getCtx().getText()));
+                    branches.add(normalizeWs(extractExpression(wp.getCtx(), tokens)));
                 }
                 for (Statement s : wp.getStatements()) {
-                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
                 }
             }
             if (evalStmt.getWhenOther() != null) {
                 for (Statement s : evalStmt.getWhenOther().getStatements()) {
-                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines);
+                    extractStatement(s, sectionName, paraName, calls, performs, fileOps, businessRules, unsupported, recordToFile, unitLines, tokens, sourceMap, mainFileName, orderedSections, orderedParagraphs);
                 }
             }
             Map<String, Object> rule = new LinkedHashMap<>();
@@ -494,7 +776,7 @@ public class CobolAstExporter {
             rule.put("condition", "EVALUATE " + subject + " (" + branches.size() + " WHEN branches)");
             rule.put("section", sectionName);
             rule.put("paragraph", paraName);
-            attachLines(rule, evalStmt.getCtx(), unitLines);
+            attachLines(rule, evalStmt.getCtx(), unitLines, sourceMap, mainFileName);
             businessRules.add(rule);
         } else if (stmt instanceof ExecSqlStatement || stmt instanceof ExecCicsStatement || stmt instanceof ExecSqlImsStatement) {
             Map<String, Object> u = new LinkedHashMap<>();
@@ -503,11 +785,27 @@ public class CobolAstExporter {
             u.put("paragraph", paraName);
             u.put("reason", "Embedded EXEC dialect block is flagged for manual review rather than full AST decomposition.");
             if (stmt instanceof ExecSqlStatement && stmt.getCtx() != null) {
-                u.put("rawText", cleanText(stmt.getCtx().getText()));
+                u.put("rawText", cleanText(extractExpression(stmt.getCtx(), tokens)));
             }
-            attachLines(u, stmt.getCtx(), unitLines);
+            attachLines(u, stmt.getCtx(), unitLines, sourceMap, mainFileName);
             unsupported.add(u);
         }
+    }
+
+    private static String extractExpression(ParserRuleContext ctx, CommonTokenStream tokens) {
+        if (ctx == null) return "";
+        if (ctx.getStart() != null && ctx.getStop() != null) {
+            CharStream cs = ctx.getStart().getInputStream();
+            int startIdx = ctx.getStart().getStartIndex();
+            int stopIdx = ctx.getStop().getStopIndex();
+            if (cs != null && startIdx >= 0 && stopIdx >= startIdx) {
+                return cs.getText(Interval.of(startIdx, stopIdx));
+            }
+            if (tokens != null) {
+                return tokens.getText(ctx);
+            }
+        }
+        return ctx.getText();
     }
 
     private static String resolveFileCall(Call call, Map<String, String> recordToFile) {
@@ -552,19 +850,40 @@ public class CobolAstExporter {
         return new ScopeCtx(sec, para);
     }
 
-    private static void attachLines(Map<String, Object> target, ParserRuleContext ctx) {
-        attachLines(target, ctx, null);
-    }
-
-    private static void attachLines(Map<String, Object> target, ParserRuleContext ctx, List<String> unitLines) {
+    private static void attachLines(
+            Map<String, Object> target,
+            ParserRuleContext ctx,
+            List<String> unitLines,
+            Map<Integer, SourceLoc> sourceMap,
+            String fallbackFile
+    ) {
         if (ctx != null && ctx.getStart() != null && ctx.getStop() != null) {
-            int s = ctx.getStart().getLine();
-            int e = ctx.getStop().getLine();
-            target.put("startLine", s);
-            target.put("endLine", e);
+            int expStart = ctx.getStart().getLine();
+            int expEnd = ctx.getStop().getLine();
+            target.put("expandedStartLine", expStart);
+            target.put("expandedEndLine", expEnd);
+
+            SourceLoc sLoc = sourceMap.get(expStart);
+            SourceLoc eLoc = sourceMap.get(expEnd);
+
+            if (sLoc != null && sLoc.available()) {
+                target.put("sourceFile", sLoc.sourceFile());
+                target.put("startLine", sLoc.originalLine());
+                Integer resolvedEnd = (eLoc != null && eLoc.available() && sLoc.sourceFile().equals(eLoc.sourceFile()))
+                        ? eLoc.originalLine()
+                        : sLoc.originalLine();
+                target.put("endLine", resolvedEnd);
+                target.put("provenanceStatus", "exact");
+            } else {
+                target.put("sourceFile", fallbackFile);
+                target.put("startLine", null);
+                target.put("endLine", null);
+                target.put("provenanceStatus", "unavailable");
+            }
+
             if (unitLines != null && !unitLines.isEmpty()) {
-                int from = Math.max(1, s);
-                int to = Math.min(unitLines.size(), Math.min(e, from + 10));
+                int from = Math.max(1, expStart);
+                int to = Math.min(unitLines.size(), Math.min(expEnd, from + 10));
                 StringBuilder sb = new StringBuilder();
                 for (int i = from; i <= to; i++) {
                     if (sb.length() > 0) sb.append("\n");
@@ -573,8 +892,12 @@ public class CobolAstExporter {
                 target.put("snippet", sb.toString());
             }
         } else {
+            target.put("sourceFile", fallbackFile);
             target.put("startLine", null);
             target.put("endLine", null);
+            target.put("expandedStartLine", null);
+            target.put("expandedEndLine", null);
+            target.put("provenanceStatus", "unavailable");
         }
     }
 

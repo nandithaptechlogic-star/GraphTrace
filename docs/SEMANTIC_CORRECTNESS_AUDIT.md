@@ -68,3 +68,19 @@ Verified against `samples/BANKING_SCHEMA.sql`, `samples/edge_cases/SQLDIALECT.cb
 1. **Cross-Schema Table Name Collision (`sql_parser.py:107`, `sql_ingestor.py:43`):** Table IDs normalize to `table:<TABLE_NAME>` using `.split(".")[-1]`, discarding schema qualifiers (`schemaA.USERS` and `schemaB.USERS` merge into one `:Table` node).
 2. **Procedure Body Truncation on Nested `END` (`sql_parser.py:264`):** `CREATE PROCEDURE` regex stops at the first `\bEND\b\s*;`, which would truncate procedures containing nested `IF ... END IF;` blocks before trailing statements.
 3. **Comment-Only / Unrecognized DDL (`sql_parser.py:281`):** Handled safely with `status="empty"` / `results[0].status="skipped"` (`"No DDL objects found."`), verified in Audit 6 (`empty.sql`).
+
+---
+
+## Post-Remediation Re-Verification
+
+Every semantic defect identified in Audits 2 and 3 was remediated and verified with parser compilation, live Neo4j ingestion, and automated pytest regressions (`28 passed` overall):
+
+| Original Defect | Remediation Implemented | Exact Verification & Evidence | Post-Fix Status |
+|---|---|---|---|
+| **Copybook Expansion Line-Number Shift** | Added recursive source-line mapping (`buildSourceMap`) in `CobolAstExporter.java` tracking original `sourceFile`, original `startLine`/`endLine`, `expandedStartLine`/`expandedEndLine`, and `provenanceStatus` (`"exact"` vs `"unavailable"` for `COPY ... REPLACING`). | Live Neo4j on `ACCTMGR`: `0100-PROCESS-ACCOUNT` `startLine=42, expandedStartLine=87, provenanceStatus="exact"`; `0210-CHECK-BALANCE` `startLine=53, expandedStartLine=98`; `0310-PREPARE-REQUEST` `startLine=67, expandedStartLine=112`; rules `startLine=54/55/72` vs `expandedStartLine=99/100/117`. Verified in `test_cobol_semantic_provenance_conditions_dynamic_call_and_perform_thru`. | **PASS** |
+| **Whitespace Stripping in Business Rules** | Switched condition expression extraction in `CobolAstExporter.java` from `ctx.getText()` to `CharStream.getText(Interval)` preserving spaces, operators, and string literals. | Live Neo4j `ACCTMGR`: `IF: ACCT-BALANCE < WS-MIN-BALANCE`, `IF: FLAG-VIP = 'Y'`. Verified in `test_cobol_semantic_provenance_conditions_dynamic_call_and_perform_thru`. | **PASS** |
+| **Dynamic `CALL` Misclassification** | Split `LiteralValueStmt` (`callKind="static"`) vs non-literal identifier (`callKind="dynamic"`, `resolutionStatus="dynamic_unresolved"`). `graph_ingestor.py` emits `DynamicCallTarget` + `DYNAMIC_CALLS` edge rather than false `Program` dependency. | Verified via `test_cobol_semantic_provenance_conditions_dynamic_call_and_perform_thru`. | **PASS** |
+| **`PERFORM A THRU B` Endpoints Only** | Added ordered section/paragraph span resolution in `CobolAstExporter.java` emitting intervening paragraphs along `performKind="thru_range"`. | Verified via `test_cobol_semantic_provenance_conditions_dynamic_call_and_perform_thru`. | **PASS** |
+| **SQL Schema & Procedure Nesting Regex** | Replaced brittle regex splitting in `sql_parser.py` with lexical tokenizer (`_tokenize_sql`), nested block depth tracking (`BEGIN ... END`, `IF ... END IF`, `CASE ... END CASE`, `$$ ... $$`), CTE exclusion, and schema-qualified identity (`SCHEMA.OBJECT`) across `sql_ingestor.py` and `graph_ingestor.py`. | `ALPHA.USERS` and `BETA.USERS` stored separately (`BANKING_CORE.CUSTOMER_TBL`, `BANKING_CORE.ACCOUNT_MASTER`, `BANKING_CORE.LOAN_LEDGER` observed in live Neo4j). Unqualified multi-schema `EXEC SQL` routes to `table:AMBIGUOUS.<NAME>` instead of coincidental match. Verified in `test_sql_multi_schema_nested_procedure_and_qualified_exec_sql`. | **PASS** |
+
+*Note: Dialect coverage remains scoped to fixed/free-format COBOL structures supported by ProLeap 4.0.0; `COPY ... REPLACING` lines outside deterministic source-line mapping explicitly report `provenanceStatus="unavailable"` rather than guessing line numbers.*

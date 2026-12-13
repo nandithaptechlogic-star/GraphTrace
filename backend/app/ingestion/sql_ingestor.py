@@ -1,4 +1,4 @@
-"""Idempotent Neo4j ingestion for SQL DDL schemas, tables, columns, keys, views, and procedures."""
+"""Idempotent Neo4j ingestion for schema-qualified SQL DDL tables, columns, keys, views, and procedures."""
 
 from __future__ import annotations
 
@@ -33,24 +33,29 @@ def ingest_parsed_sql(
 
     index_by_table: Dict[str, List[str]] = {}
     for idx in indexes:
-        index_by_table.setdefault(idx["table"], []).append(f"{idx['name']}({','.join(idx['columns'])})")
+        qkey = (idx.get("qualifiedTable") or f"{idx.get('schemaName', 'DEFAULT')}.{idx['table']}").upper()
+        index_by_table.setdefault(qkey, []).append(f"{idx['name']}({','.join(idx['columns'])})")
 
     table_rows = []
     col_rows = []
     for tbl in tables:
-        schema_name = (explicit_system or tbl.get("schemaName") or "DATABASE-SCHEMA").upper()
-        t_name = tbl["name"]
-        t_id = f"table:{t_name}"
-        sys_id = f"sys:{schema_name}"
+        sql_schema = str(tbl.get("schemaName") or "DEFAULT").upper()
+        t_name = str(tbl["name"]).upper()
+        qname = str(tbl.get("qualifiedName") or f"{sql_schema}.{t_name}").upper()
+        t_id = f"table:{qname}"
+        sys_name = (explicit_system or sql_schema or "DATABASE-SCHEMA").upper()
+        sys_id = f"sys:{sys_name}"
+
         table_rows.append(
             {
                 "id": t_id,
                 "name": t_name,
-                "schemaName": schema_name,
+                "schemaName": sql_schema,
+                "qualifiedName": qname,
                 "sysId": sys_id,
-                "sysName": schema_name,
+                "sysName": sys_name,
                 "primaryKeys": tbl.get("primaryKeys") or [],
-                "indexes": index_by_table.get(t_name, []),
+                "indexes": index_by_table.get(qname, []),
                 "constraints": tbl.get("constraints") or [],
                 "startLine": tbl.get("startLine"),
                 "endLine": tbl.get("endLine"),
@@ -59,66 +64,105 @@ def ingest_parsed_sql(
         for col in tbl.get("columns") or []:
             col_rows.append(
                 {
-                    "id": f"col:{t_name}:{col['name']}",
+                    "id": f"col:{qname}:{col['name']}",
                     "name": col["name"],
                     "tableId": t_id,
                     "tableName": t_name,
+                    "schemaName": sql_schema,
                     "dataType": col["dataType"],
                     "nullable": col["nullable"],
                     "isPrimaryKey": col["isPrimaryKey"],
                 }
             )
 
-    fk_rows = [
-        {
-            "srcId": f"table:{fk['sourceTable']}",
-            "tgtId": f"table:{fk['targetTable']}",
-            "tgtName": fk["targetTable"],
-            "constraintName": fk.get("constraintName") or "FK",
-            "columns": ",".join(fk.get("columns") or []),
-            "targetColumns": ",".join(fk.get("targetColumns") or []),
-            "startLine": fk.get("startLine"),
-        }
-        for fk in fks
-    ]
+    fk_rows = []
+    for fk in fks:
+        src_q = str(fk.get("sourceQualifiedName") or f"{fk.get('sourceSchema', 'DEFAULT')}.{fk['sourceTable']}").upper()
+        tgt_schema = str(fk.get("targetSchema") or fk.get("sourceSchema") or "DEFAULT").upper()
+        tgt_name = str(fk["targetTable"]).upper()
+        tgt_q = str(fk.get("targetQualifiedName") or f"{tgt_schema}.{tgt_name}").upper()
+        fk_rows.append(
+            {
+                "srcId": f"table:{src_q}",
+                "tgtId": f"table:{tgt_q}",
+                "tgtName": tgt_name,
+                "tgtSchema": tgt_schema,
+                "tgtQ": tgt_q,
+                "constraintName": fk.get("constraintName") or "FK",
+                "columns": ",".join(fk.get("columns") or []),
+                "targetColumns": ",".join(fk.get("targetColumns") or []),
+                "startLine": fk.get("startLine"),
+            }
+        )
 
-    view_rows = [
-        {
-            "id": f"view:{v['name']}",
-            "name": v["name"],
-            "deps": v.get("dependencies") or [],
-            "startLine": v.get("startLine"),
-            "endLine": v.get("endLine"),
-        }
-        for v in views
-    ]
-    view_dep_rows = [
-        {"vid": v["id"], "tid": f"table:{dep}", "tname": dep, "startLine": v.get("startLine")}
-        for v in view_rows
-        for dep in v["deps"]
-    ]
+    view_rows = []
+    view_dep_rows = []
+    for v in views:
+        v_schema = str(v.get("schemaName") or "DEFAULT").upper()
+        v_name = str(v["name"]).upper()
+        v_q = str(v.get("qualifiedName") or f"{v_schema}.{v_name}").upper()
+        vid = f"view:{v_q}"
+        sys_name = (explicit_system or v_schema or "DATABASE-SCHEMA").upper()
+        view_rows.append(
+            {
+                "id": vid,
+                "name": v_name,
+                "schemaName": v_schema,
+                "qualifiedName": v_q,
+                "sysId": f"sys:{sys_name}",
+                "sysName": sys_name,
+                "startLine": v.get("startLine"),
+                "endLine": v.get("endLine"),
+            }
+        )
+        for dep in v.get("dependencies") or []:
+            dep_q = str(dep.get("qualifiedName") or f"{v_schema}.{dep['table']}").upper()
+            view_dep_rows.append(
+                {
+                    "vid": vid,
+                    "tid": f"table:{dep_q}",
+                    "tname": str(dep["table"]).upper(),
+                    "tschema": str(dep.get("schemaName") or v_schema).upper(),
+                    "tqname": dep_q,
+                    "startLine": v.get("startLine"),
+                }
+            )
 
-    proc_rows = [
-        {
-            "id": f"sproc:{p['name']}",
-            "name": p["name"],
-            "startLine": p.get("startLine"),
-            "endLine": p.get("endLine"),
-        }
-        for p in procs
-    ]
-    proc_read_rows = [
-        {"pid": f"sproc:{p['name']}", "tid": f"table:{op['table']}", "tname": op["table"], "startLine": p.get("startLine")}
-        for p in procs
-        for op in p.get("tableOps") or []
-        if op["operation"] == "READS"
-    ]
-    proc_write_rows = [
-        {"pid": f"sproc:{p['name']}", "tid": f"table:{op['table']}", "tname": op["table"], "startLine": p.get("startLine")}
-        for p in procs
-        for op in p.get("tableOps") or []
-        if op["operation"] == "WRITES"
-    ]
+    proc_rows = []
+    proc_read_rows = []
+    proc_write_rows = []
+    for p in procs:
+        sp_schema = str(p.get("schemaName") or "DEFAULT").upper()
+        sp_name = str(p["name"]).upper()
+        sp_q = str(p.get("qualifiedName") or f"{sp_schema}.{sp_name}").upper()
+        pid = f"sproc:{sp_q}"
+        sys_name = (explicit_system or sp_schema or "DATABASE-SCHEMA").upper()
+        proc_rows.append(
+            {
+                "id": pid,
+                "name": sp_name,
+                "schemaName": sp_schema,
+                "qualifiedName": sp_q,
+                "sysId": f"sys:{sys_name}",
+                "sysName": sys_name,
+                "startLine": p.get("startLine"),
+                "endLine": p.get("endLine"),
+            }
+        )
+        for op in p.get("tableOps") or []:
+            dep_q = str(op.get("qualifiedName") or f"{sp_schema}.{op['table']}").upper()
+            row = {
+                "pid": pid,
+                "tid": f"table:{dep_q}",
+                "tname": str(op["table"]).upper(),
+                "tschema": str(op.get("schemaName") or sp_schema).upper(),
+                "tqname": dep_q,
+                "startLine": p.get("startLine"),
+            }
+            if op["operation"] == "READS":
+                proc_read_rows.append(row)
+            else:
+                proc_write_rows.append(row)
 
     with db.write_session() as session:
         with session.begin_transaction() as tx:
@@ -135,6 +179,7 @@ def ingest_parsed_sql(
                     MERGE (t:Table {id: row.id})
                     SET t.name = row.name,
                         t.schemaName = row.schemaName,
+                        t.qualifiedName = row.qualifiedName,
                         t.systemName = row.sysName,
                         t.primaryKeys = row.primaryKeys,
                         t.indexes = row.indexes,
@@ -142,7 +187,7 @@ def ingest_parsed_sql(
                         t.sourceFile = $source_file,
                         t.startLine = row.startLine,
                         t.endLine = row.endLine,
-                        t.extractionMethod = 'cognivex-sql-ddl:1.0',
+                        t.extractionMethod = 'cognivex-sql-ddl:1.1',
                         t.relationshipOrigin = 'declared_ddl',
                         t.projectOrigin = $origin,
                         t.nodeType = 'Table'
@@ -162,11 +207,12 @@ def ingest_parsed_sql(
                     MERGE (c:Column {id: row.id})
                     SET c.name = row.name,
                         c.tableName = row.tableName,
+                        c.schemaName = row.schemaName,
                         c.dataType = row.dataType,
                         c.nullable = row.nullable,
                         c.isPrimaryKey = row.isPrimaryKey,
                         c.sourceFile = $source_file,
-                        c.extractionMethod = 'cognivex-sql-ddl:1.0',
+                        c.extractionMethod = 'cognivex-sql-ddl:1.1',
                         c.nodeType = 'Column'
                     MERGE (t)-[:HAS_COLUMN {relationshipOrigin: 'declared_ddl'}]->(c)
                     """,
@@ -180,7 +226,8 @@ def ingest_parsed_sql(
                     UNWIND $rows AS row
                     MATCH (src:Table {id: row.srcId})
                     MERGE (tgt:Table {id: row.tgtId})
-                    ON CREATE SET tgt.name = row.tgtName, tgt.nodeType = 'Table'
+                    ON CREATE SET tgt.name = row.tgtName, tgt.schemaName = row.tgtSchema,
+                                  tgt.qualifiedName = row.tgtQ, tgt.nodeType = 'Table'
                     MERGE (src)-[r:REFERENCES {constraintName: row.constraintName, columns: row.columns}]->(tgt)
                     SET r.targetColumns = row.targetColumns,
                         r.sourceFile = $source_file,
@@ -194,14 +241,22 @@ def ingest_parsed_sql(
             if view_rows:
                 tx.run(
                     """
+                    MERGE (e:Enterprise {id: 'enterprise:default'})
+                    WITH e
                     UNWIND $rows AS row
+                    MERGE (s:System {id: row.sysId})
+                    SET s.name = row.sysName, s.nodeType = 'System'
+                    MERGE (e)-[:HAS_SYSTEM]->(s)
                     MERGE (v:View {id: row.id})
                     SET v.name = row.name,
+                        v.schemaName = row.schemaName,
+                        v.qualifiedName = row.qualifiedName,
                         v.sourceFile = $source_file,
                         v.startLine = row.startLine,
                         v.endLine = row.endLine,
-                        v.extractionMethod = 'cognivex-sql-ddl:1.0',
+                        v.extractionMethod = 'cognivex-sql-ddl:1.1',
                         v.nodeType = 'View'
+                    MERGE (s)-[:CONTAINS]->(v)
                     """,
                     source_file=source_file,
                     rows=view_rows,
@@ -212,7 +267,8 @@ def ingest_parsed_sql(
                     UNWIND $rows AS row
                     MATCH (v:View {id: row.vid})
                     MERGE (t:Table {id: row.tid})
-                    ON CREATE SET t.name = row.tname, t.nodeType = 'Table'
+                    ON CREATE SET t.name = row.tname, t.schemaName = row.tschema,
+                                  t.qualifiedName = row.tqname, t.nodeType = 'Table'
                     MERGE (v)-[r:READS]->(t)
                     SET r.sourceFile = $source_file, r.startLine = row.startLine, r.relationshipOrigin = 'declared_ddl'
                     """,
@@ -223,14 +279,22 @@ def ingest_parsed_sql(
             if proc_rows:
                 tx.run(
                     """
+                    MERGE (e:Enterprise {id: 'enterprise:default'})
+                    WITH e
                     UNWIND $rows AS row
+                    MERGE (s:System {id: row.sysId})
+                    SET s.name = row.sysName, s.nodeType = 'System'
+                    MERGE (e)-[:HAS_SYSTEM]->(s)
                     MERGE (sp:StoredProcedure {id: row.id})
                     SET sp.name = row.name,
+                        sp.schemaName = row.schemaName,
+                        sp.qualifiedName = row.qualifiedName,
                         sp.sourceFile = $source_file,
                         sp.startLine = row.startLine,
                         sp.endLine = row.endLine,
-                        sp.extractionMethod = 'cognivex-sql-ddl:1.0',
+                        sp.extractionMethod = 'cognivex-sql-ddl:1.1',
                         sp.nodeType = 'StoredProcedure'
+                    MERGE (s)-[:CONTAINS]->(sp)
                     """,
                     source_file=source_file,
                     rows=proc_rows,
@@ -242,7 +306,8 @@ def ingest_parsed_sql(
                         UNWIND $rows AS row
                         MATCH (sp:StoredProcedure {{id: row.pid}})
                         MERGE (t:Table {{id: row.tid}})
-                        ON CREATE SET t.name = row.tname, t.nodeType = 'Table'
+                        ON CREATE SET t.name = row.tname, t.schemaName = row.tschema,
+                                      t.qualifiedName = row.tqname, t.nodeType = 'Table'
                         MERGE (sp)-[r:{rel_type}]->(t)
                         SET r.sourceFile = $source_file, r.startLine = row.startLine, r.relationshipOrigin = 'declared_ddl'
                         """,

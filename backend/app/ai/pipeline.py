@@ -20,6 +20,7 @@ from app.graph.queries import _collect_subgraph, _serialize_node
 
 APPROVED_TEMPLATES = {
     "PROGRAM_DEPENDENTS_AND_CALLS": "Find upstream callers and downstream dependencies for a Program",
+    "PROGRAM_CAPABILITIES_AND_DEPENDENCIES": "Retrieve combined CALL/DYNAMIC_CALL, READ/WRITE file/table, INCLUDE, and APPLIES dependencies",
     "MULTI_HOP_IMPACT_ANALYSIS": "Run bounded upstream/downstream multi-hop dependency and impact analysis",
     "PROGRAM_SUMMARY": "Retrieve Program structure (sections, paragraphs, files, calls, business rules)",
     "FILE_DEPENDENCIES": "Find Programs, Views, Procedures, and Paragraphs that READ or WRITE a File/Table",
@@ -89,26 +90,41 @@ def _detect_intent_and_tokens(question: str) -> Tuple[str, List[str]]:
     ):
         return "landscape_overview", []
 
-    if any(w in ql for w in ("copybook", "copybooks", ".cpy")):
-        return "copybook_usage", candidates
-    if any(
+    has_copybook = any(w in ql for w in ("copybook", "copybooks", ".cpy"))
+    has_schema = any(
         w in ql
         for w in (
             "foreign key", "primary key", "column", "columns", "stored procedure",
             "stored procedures", "procedure", "procedures", "view", "views",
             "schema", "schemas", "ddl", "reference", "references",
         )
-    ):
-        return "database_schema", candidates
-    if any(w in ql for w in ("rule", "rules", "eligibility", "interest", "discount", "overdraft", "condition")):
-        return "business_rules", candidates
-    if any(w in ql for w in ("file", "files", "table", "tables", "dataset", "database", ".dat", ".rpt", "read", "write")):
-        return "file_dependencies", candidates
-    if any(w in ql for w in ("indirect", "indirectly", "impact", "affect", "affected", "what happens", "change", "changes", "modified", "break")):
+    )
+    has_rules = any(w in ql for w in ("rule", "rules", "eligibility", "interest", "discount", "overdraft", "condition"))
+    has_file_io_verb = bool(re.search(r"\b(file|files|dataset|read|reads|write|writes)\b", ql)) or ".dat" in ql or ".rpt" in ql
+    has_table_mention = bool(re.search(r"\b(table|tables|database)\b", ql))
+    has_calls = bool(re.search(r"\b(depend|depends|dependent|dependencies|call|calls|caller|callers|upstream|downstream|callee)\b", ql))
+    has_impact = any(w in ql for w in ("indirect", "indirectly", "impact", "affect", "affected", "what happens", "change", "changes", "modified", "break"))
+    has_vars = any(w in ql for w in ("variable", "variables", "field", "fields", "pic ", "data item", "used", "relationship", "relationships")) or any("-" in c for c in candidates)
+
+    if has_impact:
         return "multi_hop_impact", candidates
-    if any(w in ql for w in ("depend", "call", "caller", "upstream", "downstream")):
+
+    # Multi-facet questions (e.g. "What does BATCHSET call and read?") route to combined template
+    facet_count = sum(1 for flag in (has_calls, has_file_io_verb, has_rules, has_copybook) if flag)
+    if facet_count >= 2 and candidates:
+        return "program_combined", candidates
+
+    if has_copybook:
+        return "copybook_usage", candidates
+    if has_schema:
+        return "database_schema", candidates
+    if has_rules:
+        return "business_rules", candidates
+    if has_file_io_verb or has_table_mention:
+        return "file_dependencies", candidates
+    if has_calls:
         return "program_dependencies", candidates
-    if any(w in ql for w in ("variable", "field", "pic ", "data item", "used", "relationship", "relationships")) or any("-" in c for c in candidates):
+    if has_vars:
         return "variable_usage", candidates
     if any(w in ql for w in ("explain", "purpose", "what does", "summarize", "overview", "describe", "responsibilities")):
         if not candidates:
@@ -130,12 +146,14 @@ def _resolve_entities(db: Neo4jManager, tokens: List[str], preferred_types: Opti
             WHERE ($types IS NULL OR size($types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $types)
               AND (
                 toUpper(coalesce(n.name, '')) = $tok
+                OR toUpper(coalesce(n.qualifiedName, '')) = $tok
                 OR toUpper(coalesce(n.programId, '')) = $tok
                 OR toUpper(coalesce(n.name, '')) CONTAINS $tok
+                OR toUpper(coalesce(n.qualifiedName, '')) CONTAINS $tok
                 OR toUpper(coalesce(n.condition, '')) CONTAINS $tok
               )
             RETURN n
-            ORDER BY CASE WHEN toUpper(coalesce(n.name, '')) = $tok THEN 0 ELSE 1 END,
+            ORDER BY CASE WHEN toUpper(coalesce(n.qualifiedName, '')) = $tok OR toUpper(coalesce(n.name, '')) = $tok THEN 0 ELSE 1 END,
                      coalesce(n.nodeType, labels(n)[0]), n.name
             LIMIT 12
             """,
@@ -203,28 +221,30 @@ def _execute_approved_template(
         seen_ev = set()
         for r in rows:
             t_node = r["t"]
-            t_name = t_node.get("name")
+            t_name = t_node.get("qualifiedName") or t_node.get("name")
             if r.get("fkOut") and r.get("refTbl"):
-                key = ("fkOut", t_name, r["refTbl"].get("name"))
+                ref_name = r["refTbl"].get("qualifiedName") or r["refTbl"].get("name")
+                key = ("fkOut", t_name, ref_name)
                 if key not in seen_ev:
                     seen_ev.add(key)
                     ev.append(
                         {
                             "table": t_name,
                             "relation": "REFERENCES",
-                            "relatedTable": r["refTbl"].get("name"),
+                            "relatedTable": ref_name,
                             "constraint": r["fkOut"].get("constraintName"),
                             "sourceFile": r["fkOut"].get("sourceFile") or t_node.get("sourceFile"),
                             "startLine": r["fkOut"].get("startLine") or t_node.get("startLine"),
                         }
                     )
             if r.get("fkIn") and r.get("srcTbl"):
-                key = ("fkIn", r["srcTbl"].get("name"), t_name)
+                src_name = r["srcTbl"].get("qualifiedName") or r["srcTbl"].get("name")
+                key = ("fkIn", src_name, t_name)
                 if key not in seen_ev:
                     seen_ev.add(key)
                     ev.append(
                         {
-                            "table": r["srcTbl"].get("name"),
+                            "table": src_name,
                             "relation": "REFERENCES",
                             "relatedTable": t_name,
                             "constraint": r["fkIn"].get("constraintName"),
@@ -270,7 +290,7 @@ def _execute_approved_template(
             """
             MATCH (s:System)-[r1:CONTAINS_PROGRAM|CONTAINS]->(p)
             WHERE p:Program OR p:Table
-            OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES|REFERENCES|INCLUDES]->(t)
+            OPTIONAL MATCH (p)-[r2:CALLS|DYNAMIC_CALLS|READS|WRITES|REFERENCES|INCLUDES]->(t)
             RETURN s, r1, p, r2, t
             LIMIT 80
             """
@@ -278,14 +298,76 @@ def _execute_approved_template(
         ev = [
             {
                 "system": r["s"].get("name"),
-                "program": r["p"].get("programId") or r["p"].get("name"),
+                "programId": r["p"].get("programId") or r["p"].get("qualifiedName") or r["p"].get("name"),
                 "entityType": r["p"].get("nodeType"),
                 "sourceFile": r["p"].get("sourceFile"),
+                "startLine": r["p"].get("startLine") or 1,
                 "rel": r["r2"].type if r.get("r2") else None,
-                "target": r["t"].get("name") if r.get("t") else None,
+                "target": (r["t"].get("qualifiedName") or r["t"].get("name")) if r.get("t") else None,
+                "relSourceFile": r["r2"].get("sourceFile") if r.get("r2") else None,
+                "relStartLine": r["r2"].get("startLine") if r.get("r2") else None,
             }
             for r in rows
         ]
+        return template, _collect_subgraph(rows, max_nodes), ev
+
+    if intent == "program_combined":
+        template = "PROGRAM_CAPABILITIES_AND_DEPENDENCIES"
+        target_ids = [e["id"] for e in entities if e["nodeType"] in ("Program", "File", "Table", "Variable")]
+        if not target_ids:
+            return template, {"nodes": [], "edges": []}, []
+        rows = db.run_read(
+            """
+            MATCH (p) WHERE p.id IN $ids
+            OPTIONAL MATCH (caller)-[ru:CALLS|DYNAMIC_CALLS|READS|WRITES|USES]->(p)
+            OPTIONAL MATCH (p)-[rd:CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|INCLUDES]->(t)
+            RETURN p, ru, caller, rd, t
+            LIMIT 80
+            """,
+            {"ids": target_ids[:3]},
+        )
+        ev: List[Dict[str, Any]] = []
+        seen_keys = set()
+        for r in rows:
+            p_node = r["p"]
+            pname = p_node.get("programId") or p_node.get("name")
+            if r.get("rd") and r.get("t"):
+                t_node = r["t"]
+                t_name = t_node.get("qualifiedName") or t_node.get("name")
+                key = ("out", pname, r["rd"].type, t_name)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    ev.append(
+                        {
+                            "programId": pname,
+                            "direction": "outgoing",
+                            "relType": r["rd"].type,
+                            "targetType": t_node.get("nodeType"),
+                            "targetName": t_name,
+                            "viaParagraph": r["rd"].get("viaParagraph"),
+                            "sourceFile": r["rd"].get("sourceFile") or p_node.get("sourceFile"),
+                            "startLine": r["rd"].get("startLine"),
+                            "evidence": r["rd"].get("evidence"),
+                        }
+                    )
+            if r.get("ru") and r.get("caller"):
+                c_node = r["caller"]
+                cname = c_node.get("programId") or c_node.get("name")
+                key = ("in", cname, r["ru"].type, pname)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    ev.append(
+                        {
+                            "programId": pname,
+                            "direction": "incoming",
+                            "relType": r["ru"].type,
+                            "upstreamEntity": cname,
+                            "upstreamType": c_node.get("nodeType"),
+                            "upSourceFile": r["ru"].get("sourceFile") or c_node.get("sourceFile"),
+                            "upLine": r["ru"].get("startLine"),
+                            "evidence": r["ru"].get("evidence"),
+                        }
+                    )
         return template, _collect_subgraph(rows, max_nodes), ev
 
     if intent == "program_dependencies":
@@ -391,7 +473,7 @@ def _execute_approved_template(
                     "entityType": r["p"].get("nodeType"),
                     "programId": r["p"].get("programId"),
                     "operation": r["r"].type,
-                    "file": r["f"].get("name"),
+                    "file": r["f"].get("qualifiedName") or r["f"].get("name"),
                     "sourceFile": r["r"].get("sourceFile"),
                     "startLine": r["r"].get("startLine"),
                     "evidence": r["r"].get("evidence"),
@@ -420,7 +502,7 @@ def _execute_approved_template(
                 "entityType": "Program",
                 "programId": r["p"].get("programId") or r["p"].get("name"),
                 "operation": r["r"].type,
-                "file": r["f"].get("name"),
+                "file": r["f"].get("qualifiedName") or r["f"].get("name"),
                 "sourceFile": r["r"].get("sourceFile"),
                 "startLine": r["r"].get("startLine"),
                 "evidence": r["r"].get("evidence"),
@@ -561,9 +643,30 @@ def _build_citations(evidence_rows: List[Dict[str, Any]], entities: List[Dict[st
                 }
             )
     for row in evidence_rows:
-        src = row.get("sourceFile") or row.get("upSourceFile") or row.get("downSourceFile") or row.get("targetFile")
-        line = row.get("startLine") or row.get("upLine") or row.get("downLine") or row.get("usageLine")
-        name = row.get("programId") or row.get("upstreamEntity") or row.get("targetName") or row.get("variable") or row.get("file")
+        src = (
+            row.get("sourceFile")
+            or row.get("relSourceFile")
+            or row.get("upSourceFile")
+            or row.get("downSourceFile")
+            or row.get("targetFile")
+        )
+        line = (
+            row.get("startLine")
+            or row.get("relStartLine")
+            or row.get("upLine")
+            or row.get("downLine")
+            or row.get("usageLine")
+        )
+        name = (
+            row.get("programId")
+            or row.get("program")
+            or row.get("upstreamEntity")
+            or row.get("targetName")
+            or row.get("variable")
+            or row.get("file")
+            or row.get("table")
+            or row.get("copybook")
+        )
         if name and (src or line):
             key = (str(name), "Evidence", src, line)
             if key not in seen:
@@ -677,8 +780,38 @@ def _deterministic_explanation(intent: str, evidence_rows: List[Dict[str, Any]],
         return "Database Schema & Table Relationship Evidence:\n- " + "\n- ".join(dict.fromkeys(lines))
 
     if intent == "landscape_overview":
-        progs = sorted({f"{r['system']} -> {r['program']} ({r.get('sourceFile')})" for r in evidence_rows if r.get("program")})
+        progs = sorted(
+            {
+                f"{r['system']} -> {r.get('programId') or r.get('program')} ({r.get('sourceFile')})"
+                for r in evidence_rows
+                if r.get("programId") or r.get("program")
+            }
+        )
         return "Ingested Enterprise Knowledge Graph Landscape:\n- " + "\n- ".join(progs)
+
+    if intent == "program_combined":
+        prog = entities[0]["label"] if entities else "Program"
+        out_items = sorted(
+            {
+                f"{r['relType']} -> {r['targetName']} ({r['targetType']}) @ {r.get('sourceFile')}:{r.get('startLine')}"
+                for r in evidence_rows
+                if r.get("direction") == "outgoing" and r.get("targetName")
+            }
+        )
+        in_items = sorted(
+            {
+                f"{r['upstreamEntity']} ({r['upstreamType']}) {r['relType']} -> {prog} @ {r.get('upSourceFile')}:{r.get('upLine')}"
+                for r in evidence_rows
+                if r.get("direction") == "incoming" and r.get("upstreamEntity")
+            }
+        )
+        lines = [f"Combined dependencies and operations for {prog} from Neo4j:"]
+        if out_items:
+            lines.append("- Outgoing:\n  - " + "\n  - ".join(out_items[:20]))
+        if in_items:
+            lines.append("- Incoming:\n  - " + "\n  - ".join(in_items[:15]))
+        lines.append("Note: Static dependencies identify structural coupling and do not prove a runtime failure will occur.")
+        return "\n".join(lines)
 
     # program_summary
     rels = sorted(
@@ -744,7 +877,7 @@ async def run_nl_query(
         preferred_types = ["File", "Table", "View", "StoredProcedure", "Program"]
     elif intent in ("variable_usage", "multi_hop_impact"):
         preferred_types = ["Program", "Variable", "File", "Table", "Paragraph", "Section", "Function"]
-    elif intent in ("program_dependencies", "program_summary"):
+    elif intent in ("program_dependencies", "program_summary", "program_combined"):
         preferred_types = ["Program", "File", "Table", "Variable"]
     elif intent == "business_rules":
         preferred_types = ["Program", "BusinessRule", "Rule"]

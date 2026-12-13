@@ -118,15 +118,24 @@ export function RightInspector({
                     <span>Lines</span>
                     <strong>
                       {props.startLine
-                        ? `${props.startLine}${props.endLine ? `–${props.endLine}` : ''}`
-                        : props.lineCount
-                          ? `1–${props.lineCount} (${props.lineCount} lines)`
-                          : 'N/A'}
+                        ? `${props.startLine}${props.endLine && props.endLine !== props.startLine ? `–${props.endLine}` : ''}${
+                            props.expandedStartLine && props.expandedStartLine !== props.startLine
+                              ? ` (expanded ${props.expandedStartLine})`
+                              : ''
+                          }`
+                        : props.expandedStartLine
+                          ? `Unavailable in original (expanded ${props.expandedStartLine})`
+                          : props.lineCount
+                            ? `1–${props.lineCount} (${props.lineCount} lines)`
+                            : 'N/A'}
                     </strong>
                     <span>Parser</span>
                     <strong>{String(props.extractionMethod ?? 'Neo4j Graph')}</strong>
                     <span>Status</span>
-                    <strong>{String(props.validationStatus ?? 'validated')}</strong>
+                    <strong>
+                      {String(props.resolutionStatus ?? props.validationStatus ?? 'validated')}
+                      {props.provenanceStatus ? ` (${String(props.provenanceStatus)})` : ''}
+                    </strong>
                     {Boolean(props.picture) && (
                       <>
                         <span>PIC Clause</span>
@@ -253,6 +262,12 @@ export function RightInspector({
                   </div>
                 )}
 
+                {impactData.truncated && (
+                  <div className="warn-box" data-testid="impact-truncated-banner">
+                    Results were bounded by traversal depth or node limits (partial impact subgraph shown).
+                  </div>
+                )}
+
                 <div className="kv-card">
                   <div className="kv-title">Upstream Dependents ({impactData.upstream.length})</div>
                   {impactData.upstream.length === 0 ? (
@@ -348,8 +363,18 @@ export function RightInspector({
                 <div className="ai-meta-row">
                   <span className="badge-type">{aiResponse.intent}</span>
                   <span className="muted-tag">Template: {aiResponse.approvedTemplate}</span>
+                  {aiResponse.providerUsed && aiResponse.providerUsed !== 'none' && (
+                    <span className="muted-tag" data-testid="ai-provider-badge">
+                      Provider: {aiResponse.providerUsed}
+                    </span>
+                  )}
                 </div>
                 {aiResponse.warning && <div className="warn-box">{aiResponse.warning}</div>}
+                <div className="kv-title" style={{ marginTop: 4 }}>
+                  {aiResponse.providerUsed === 'none' || aiResponse.providerUsed === 'deterministic-fallback'
+                    ? 'Deterministic Graph Summary (Neo4j Evidence Only)'
+                    : `AI Interpretation (grounded in ${aiResponse.evidencePaths.length} Neo4j rows)`}
+                </div>
                 <div className="ai-answer">
                   {aiResponse.answer.replace(/\*\*([^*]+)\*\*/g, '$1')}
                 </div>

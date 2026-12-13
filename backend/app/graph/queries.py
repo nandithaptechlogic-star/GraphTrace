@@ -13,12 +13,12 @@ from app.db.neo4j_client import Neo4jManager
 ABSTRACTION_LEVELS = ("enterprise", "system", "program", "section", "paragraph", "variable")
 VALID_NODE_TYPES = {
     "Enterprise", "System", "Application", "Program", "Section", "Paragraph",
-    "Function", "Class", "Module", "Copybook", "Variable",
+    "Function", "Class", "Module", "Copybook", "Variable", "DynamicCallTarget",
     "File", "Table", "Column", "View", "StoredProcedure", "BusinessRule", "Rule",
 }
 VALID_REL_TYPES = {
     "HAS_SYSTEM", "CONTAINS_PROGRAM", "CONTAINS", "DEFINES", "CHILD_OF",
-    "CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES",
+    "CALLS", "DYNAMIC_CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES",
     "INCLUDES", "REFERENCES", "HAS_COLUMN", "IMPORTS",
 }
 
@@ -215,8 +215,8 @@ def get_overview_subgraph(
             """
             MATCH (p:Program)
             WHERE $prog IS NULL OR p.programId = $prog OR p.name = $prog
-            OPTIONAL MATCH (p)-[r:CALLS|READS|WRITES|APPLIES|INCLUDES]->(t)
-            WHERE any(lbl IN labels(t) WHERE lbl IN ['Program', 'File', 'Table', 'View', 'Copybook', 'BusinessRule', 'Rule'])
+            OPTIONAL MATCH (p)-[r:CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|INCLUDES]->(t)
+            WHERE any(lbl IN labels(t) WHERE lbl IN ['Program', 'DynamicCallTarget', 'File', 'Table', 'View', 'Copybook', 'BusinessRule', 'Rule'])
             RETURN p, r, t
             ORDER BY p.name
             SKIP $offset LIMIT $limit
@@ -243,7 +243,7 @@ def get_overview_subgraph(
             MATCH (p:Program)-[:DEFINES*1..2]->(para)
             WHERE any(lbl IN labels(para) WHERE lbl IN ['Paragraph', 'Function'])
               AND ($prog IS NULL OR p.programId = $prog OR p.name = $prog)
-            OPTIONAL MATCH (para)-[r:PERFORMS|CALLS|READS|WRITES|APPLIES]->(t)
+            OPTIONAL MATCH (para)-[r:PERFORMS|CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES]->(t)
             RETURN para, r, t
             ORDER BY para.programId, para.name
             SKIP $offset LIMIT $limit

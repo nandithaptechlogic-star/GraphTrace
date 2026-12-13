@@ -1,88 +1,501 @@
-"""Deterministic SQL DDL schema & embedded SQL extractor for enterprise graph ingestion."""
+"""Tokenizer and structured parser for SQL DDL schemas and embedded EXEC SQL blocks."""
 
 from __future__ import annotations
 
-import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 
-def _strip_sql_comments(sql: str) -> str:
-    no_block = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
-    no_line = re.sub(r"--[^\r\n]*", "", no_block)
-    return no_line
+@dataclass
+class SqlToken:
+    kind: str  # WORD, IDENT, STRING, NUMBER, PUNCT, DOLLAR_BODY
+    raw: str
+    upper: str
+    line: int
+    offset: int
 
 
-def _clean_ident(name: str) -> str:
-    return name.strip().strip('"`[]').upper()
+def _clean_ident(raw: str) -> str:
+    return raw.strip().strip('"`[]').upper()
 
 
-def _split_top_level_commas(body: str) -> List[str]:
-    parts: List[str] = []
-    buf: List[str] = []
-    depth = 0
-    in_quote: Optional[str] = None
-    for ch in body:
-        if in_quote:
-            buf.append(ch)
-            if ch == in_quote:
-                in_quote = None
-        elif ch in ("'", '"'):
-            in_quote = ch
-            buf.append(ch)
-        elif ch == "(":
-            depth += 1
-            buf.append(ch)
-        elif ch == ")":
-            depth = max(0, depth - 1)
-            buf.append(ch)
-        elif ch == "," and depth == 0:
-            item = "".join(buf).strip()
-            if item:
-                parts.append(item)
-            buf = []
-        else:
-            buf.append(ch)
-    tail = "".join(buf).strip()
-    if tail:
-        parts.append(tail)
-    return parts
+def _tokenize_sql(sql_text: str) -> List[SqlToken]:
+    """Lex SQL text while preserving line numbers and skipping -- and /* */ comments."""
+    tokens: List[SqlToken] = []
+    n = len(sql_text)
+    i = 0
+    line = 1
+
+    def _advance_lines(chunk: str) -> int:
+        return chunk.count("\n")
+
+    while i < n:
+        ch = sql_text[i]
+        if ch in (" ", "\t", "\r"):
+            i += 1
+            continue
+        if ch == "\n":
+            line += 1
+            i += 1
+            continue
+
+        # Line comment --
+        if ch == "-" and i + 1 < n and sql_text[i + 1] == "-":
+            nl = sql_text.find("\n", i)
+            if nl == -1:
+                break
+            line += 1
+            i = nl + 1
+            continue
+
+        # Block comment /* ... */
+        if ch == "/" and i + 1 < n and sql_text[i + 1] == "*":
+            end = sql_text.find("*/", i + 2)
+            if end == -1:
+                break
+            line += _advance_lines(sql_text[i : end + 2])
+            i = end + 2
+            continue
+
+        # Dollar-quoted body (e.g. PostgreSQL $$ ... $$ or $tag$ ... $tag$)
+        if ch == "$":
+            m_tag = re.match(r"^\$[A-Za-z0-9_]*\$", sql_text[i:])
+            if m_tag:
+                delim = m_tag.group(0)
+                body_start = i + len(delim)
+                end = sql_text.find(delim, body_start)
+                if end != -1:
+                    inner = sql_text[body_start:end]
+                    tokens.append(
+                        SqlToken(
+                            kind="DOLLAR_BODY",
+                            raw=inner,
+                            upper=inner.upper(),
+                            line=line,
+                            offset=i,
+                        )
+                    )
+                    line += _advance_lines(sql_text[i : end + len(delim)])
+                    i = end + len(delim)
+                    continue
+
+        # Single-quoted string literal
+        if ch == "'":
+            j = i + 1
+            while j < n:
+                if sql_text[j] == "'":
+                    if j + 1 < n and sql_text[j + 1] == "'":
+                        j += 2
+                        continue
+                    j += 1
+                    break
+                if sql_text[j] == "\n":
+                    line += 1
+                j += 1
+            raw = sql_text[i:j]
+            tokens.append(SqlToken("STRING", raw, raw.upper(), line, i))
+            i = j
+            continue
+
+        # Quoted or bracketed identifier: "...", `...`, [...]
+        if ch in ('"', "`", "["):
+            close = "]" if ch == "[" else ch
+            j = i + 1
+            while j < n and sql_text[j] != close:
+                if sql_text[j] == "\n":
+                    line += 1
+                j += 1
+            if j < n:
+                j += 1
+            raw = sql_text[i:j]
+            tokens.append(SqlToken("IDENT", raw, _clean_ident(raw), line, i))
+            i = j
+            continue
+
+        # Host variable (:WS-VAR in embedded EXEC SQL) or numbers
+        if ch.isdigit():
+            m_num = re.match(r"^\d+(?:\.\d+)?", sql_text[i:])
+            raw = m_num.group(0)
+            tokens.append(SqlToken("NUMBER", raw, raw, line, i))
+            i += len(raw)
+            continue
+
+        if ch.isalpha() or ch == "_":
+            m_word = re.match(r"^[A-Za-z_][A-Za-z0-9_$]*", sql_text[i:])
+            raw = m_word.group(0)
+            tokens.append(SqlToken("WORD", raw, raw.upper(), line, i))
+            i += len(raw)
+            continue
+
+        tokens.append(SqlToken("PUNCT", ch, ch, line, i))
+        i += 1
+
+    return tokens
 
 
-def _line_number(text: str, offset: int) -> int:
-    return text.count("\n", 0, max(0, offset)) + 1
+def _split_statements(tokens: List[SqlToken]) -> List[List[SqlToken]]:
+    """Split tokens on top-level semicolons while keeping nested BEGIN/IF/CASE...END blocks intact."""
+    stmts: List[List[SqlToken]] = []
+    cur: List[SqlToken] = []
+    paren_depth = 0
+    block_stack: List[str] = []
+
+    ddl_clause_prev = {
+        "TABLE", "SCHEMA", "VIEW", "INDEX", "PROCEDURE", "FUNCTION", "COLUMN", "TRIGGER", "EXISTS", "DROP",
+    }
+
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        cur.append(tok)
+
+        if tok.kind == "PUNCT":
+            if tok.raw == "(":
+                paren_depth += 1
+            elif tok.raw == ")":
+                paren_depth = max(0, paren_depth - 1)
+            elif tok.raw == ";" and paren_depth == 0 and not block_stack:
+                if cur[:-1]:
+                    stmts.append(cur[:-1])
+                cur = []
+            i += 1
+            continue
+
+        if tok.kind == "WORD" and paren_depth == 0:
+            up = tok.upper
+            prev_up = tokens[i - 1].upper if i > 0 else ""
+            next_up = tokens[i + 1].upper if i + 1 < n else ""
+
+            if up == "BEGIN" and next_up not in ("WORK", "TRANSACTION", ";"):
+                block_stack.append("BEGIN")
+            elif up == "CASE":
+                block_stack.append("CASE")
+            elif up == "IF" and prev_up not in ddl_clause_prev and next_up not in ("NOT", "EXISTS"):
+                block_stack.append("IF")
+            elif up == "END":
+                if next_up in ("IF", "LOOP", "WHILE", "REPEAT", "CASE"):
+                    if next_up == "IF" and "IF" in block_stack:
+                        # Pop innermost IF
+                        for rev in range(len(block_stack) - 1, -1, -1):
+                            if block_stack[rev] == "IF":
+                                block_stack.pop(rev)
+                                break
+                    elif next_up == "CASE" and "CASE" in block_stack:
+                        for rev in range(len(block_stack) - 1, -1, -1):
+                            if block_stack[rev] == "CASE":
+                                block_stack.pop(rev)
+                                break
+                    cur.append(tokens[i + 1])
+                    i += 2
+                    continue
+                if block_stack:
+                    block_stack.pop()
+        i += 1
+
+    if cur:
+        stmts.append(cur)
+    return stmts
 
 
-def extract_sql_table_ops(sql_text: str) -> List[Dict[str, str]]:
-    """Extract conservative READS/WRITES table references from SQL DML statements."""
-    cleaned = _strip_sql_comments(sql_text)
-    ops: List[Dict[str, str]] = []
-    seen = set()
+def _is_ident_tok(tok: SqlToken) -> bool:
+    return tok.kind in ("WORD", "IDENT")
 
-    for m in re.finditer(r"\b(?:FROM|JOIN)\s+([A-Za-z0-9_.\"`\[\]]+)", cleaned, flags=re.IGNORECASE):
-        tbl = _clean_ident(m.group(1)).split(".")[-1]
-        if tbl and tbl not in ("DUAL", "SELECT", "WHERE") and ("READS", tbl) not in seen:
-            seen.add(("READS", tbl))
-            ops.append({"operation": "READS", "table": tbl})
 
-    for m in re.finditer(
-        r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+([A-Za-z0-9_.\"`\[\]]+)",
-        cleaned,
-        flags=re.IGNORECASE,
+def _parse_qualified_name(
+    tokens: List[SqlToken],
+    pos: int,
+    default_schema: str,
+) -> Tuple[Optional[str], Optional[str], Optional[str], int, bool]:
+    """Parse `<schema>.<name>` or `<name>` starting at `pos`."""
+    if pos >= len(tokens) or not _is_ident_tok(tokens[pos]):
+        return None, None, None, pos, False
+
+    first = tokens[pos].upper
+    if (
+        pos + 2 < len(tokens)
+        and tokens[pos + 1].kind == "PUNCT"
+        and tokens[pos + 1].raw == "."
+        and _is_ident_tok(tokens[pos + 2])
     ):
-        tbl = _clean_ident(m.group(1)).split(".")[-1]
-        if tbl and ("WRITES", tbl) not in seen:
-            seen.add(("WRITES", tbl))
-            ops.append({"operation": "WRITES", "table": tbl})
+        schema = first
+        name = tokens[pos + 2].upper
+        # Handle 3-part catalog.schema.table cleanly if present
+        if (
+            pos + 4 < len(tokens)
+            and tokens[pos + 3].kind == "PUNCT"
+            and tokens[pos + 3].raw == "."
+            and _is_ident_tok(tokens[pos + 4])
+        ):
+            schema = tokens[pos + 2].upper
+            name = tokens[pos + 4].upper
+            return schema, name, f"{schema}.{name}", pos + 5, True
+        return schema, name, f"{schema}.{name}", pos + 3, True
+
+    schema = default_schema.upper() if default_schema else "DEFAULT"
+    return schema, first, f"{schema}.{first}", pos + 1, False
+
+
+def _find_matching_paren(tokens: List[SqlToken], open_idx: int) -> int:
+    depth = 0
+    for idx in range(open_idx, len(tokens)):
+        if tokens[idx].kind == "PUNCT":
+            if tokens[idx].raw == "(":
+                depth += 1
+            elif tokens[idx].raw == ")":
+                depth -= 1
+                if depth == 0:
+                    return idx
+    return -1
+
+
+def _split_top_level_comma_tokens(tokens: List[SqlToken]) -> List[List[SqlToken]]:
+    items: List[List[SqlToken]] = []
+    cur: List[SqlToken] = []
+    depth = 0
+    for tok in tokens:
+        if tok.kind == "PUNCT":
+            if tok.raw == "(":
+                depth += 1
+            elif tok.raw == ")":
+                depth = max(0, depth - 1)
+            elif tok.raw == "," and depth == 0:
+                if cur:
+                    items.append(cur)
+                cur = []
+                continue
+        cur.append(tok)
+    if cur:
+        items.append(cur)
+    return items
+
+
+def _collect_cte_names(tokens: List[SqlToken]) -> Set[str]:
+    """Identify CTE names in `WITH cte AS (...)` clauses so they aren't treated as physical tables."""
+    ctes: Set[str] = set()
+    if not tokens or tokens[0].upper != "WITH":
+        return ctes
+    i = 1
+    if i < len(tokens) and tokens[i].upper == "RECURSIVE":
+        i += 1
+    while i < len(tokens):
+        if _is_ident_tok(tokens[i]) and i + 2 < len(tokens) and tokens[i + 1].upper == "AS" and tokens[i + 2].raw == "(":
+            ctes.add(tokens[i].upper)
+            end_p = _find_matching_paren(tokens, i + 2)
+            if end_p == -1:
+                break
+            i = end_p + 1
+            if i < len(tokens) and tokens[i].raw == ",":
+                i += 1
+                continue
+            break
+        i += 1
+    return ctes
+
+
+def extract_sql_table_ops(sql_text: str, default_schema: str = "DEFAULT") -> List[Dict[str, Any]]:
+    """Extract READS/WRITES table references using SQL tokens and schema qualification."""
+    tokens = _tokenize_sql(sql_text)
+    return _extract_table_ops_from_tokens(tokens, default_schema=default_schema)
+
+
+def _extract_table_ops_from_tokens(tokens: List[SqlToken], default_schema: str = "DEFAULT") -> List[Dict[str, Any]]:
+    ops: List[Dict[str, Any]] = []
+    seen = set()
+    cte_names = _collect_cte_names(tokens)
+
+    i = 0
+    n = len(tokens)
+    while i < n:
+        up = tokens[i].upper
+        if tokens[i].kind == "DOLLAR_BODY":
+            inner_toks = _tokenize_sql(tokens[i].raw)
+            for sub_op in _extract_table_ops_from_tokens(inner_toks, default_schema=default_schema):
+                key = (sub_op["operation"], sub_op["qualifiedName"])
+                if key not in seen:
+                    seen.add(key)
+                    ops.append(sub_op)
+            i += 1
+            continue
+
+        if tokens[i].kind == "WORD":
+            # Track local CTE definitions anywhere inside subqueries/statements
+            if up == "WITH":
+                cte_names |= _collect_cte_names(tokens[i:])
+
+            op_kind: Optional[str] = None
+            target_pos = i + 1
+
+            if up in ("FROM", "JOIN"):
+                # Skip EXTRACT(... FROM ...) or DELETE FROM (handled by DELETE FROM below)
+                prev_up = tokens[i - 1].upper if i > 0 else ""
+                if prev_up != "DELETE":
+                    op_kind = "READS"
+            elif up == "UPDATE":
+                op_kind = "WRITES"
+            elif up in ("INSERT", "MERGE", "DELETE"):
+                if target_pos < n and tokens[target_pos].upper in ("INTO", "FROM"):
+                    target_pos += 1
+                op_kind = "WRITES"
+
+            if op_kind and target_pos < n and tokens[target_pos].raw != "(":
+                schema, tbl, qname, next_p, explicit_schema = _parse_qualified_name(
+                    tokens, target_pos, default_schema=default_schema
+                )
+                if tbl and tbl not in ("DUAL", "SELECT", "WHERE") and (explicit_schema or tbl not in cte_names):
+                    key = (op_kind, qname)
+                    if key not in seen:
+                        seen.add(key)
+                        ops.append(
+                            {
+                                "operation": op_kind,
+                                "schemaName": schema,
+                                "table": tbl,
+                                "qualifiedName": qname,
+                                "explicitSchema": explicit_schema,
+                            }
+                        )
+                    i = next_p
+                    continue
+        i += 1
 
     return ops
 
 
+def _parse_table_item(
+    item: List[SqlToken],
+    table_schema: str,
+    table_name: str,
+    table_qname: str,
+    source_file: str,
+) -> Tuple[Optional[Dict[str, Any]], List[str], Optional[Dict[str, Any]], Optional[str]]:
+    """Parse one item inside CREATE TABLE (...): returns (column, pk_cols, fk, constraint_text)."""
+    if not item:
+        return None, [], None, None
+
+    line_no = item[0].line
+    words_upper = [t.upper for t in item]
+
+    # Table-level PRIMARY KEY constraint
+    if words_upper[0] == "PRIMARY" or (len(words_upper) >= 4 and words_upper[0] == "CONSTRAINT" and "PRIMARY" in words_upper[:4]):
+        try:
+            pk_idx = words_upper.index("PRIMARY")
+        except ValueError:
+            pk_idx = -1
+        if pk_idx != -1 and pk_idx + 2 < len(item) and item[pk_idx + 1].upper == "KEY" and item[pk_idx + 2].raw == "(":
+            end_p = _find_matching_paren(item, pk_idx + 2)
+            if end_p != -1:
+                cols = [t.upper for t in item[pk_idx + 3 : end_p] if _is_ident_tok(t)]
+                return None, cols, None, f"PRIMARY KEY ({', '.join(cols)})"
+
+    # Table-level FOREIGN KEY constraint
+    if "FOREIGN" in words_upper and "KEY" in words_upper and "REFERENCES" in words_upper:
+        cname: Optional[str] = None
+        if words_upper[0] == "CONSTRAINT" and len(item) >= 2 and _is_ident_tok(item[1]):
+            cname = item[1].upper
+        fk_idx = words_upper.index("FOREIGN")
+        ref_idx = words_upper.index("REFERENCES")
+        src_cols: List[str] = []
+        if fk_idx + 2 < ref_idx and item[fk_idx + 2].raw == "(":
+            end_fk = _find_matching_paren(item, fk_idx + 2)
+            if end_fk != -1:
+                src_cols = [t.upper for t in item[fk_idx + 3 : end_fk] if _is_ident_tok(t)]
+        t_schema, t_tbl, t_qname, next_p, _explicit = _parse_qualified_name(item, ref_idx + 1, table_schema)
+        tgt_cols: List[str] = []
+        if next_p < len(item) and item[next_p].raw == "(":
+            end_tc = _find_matching_paren(item, next_p)
+            if end_tc != -1:
+                tgt_cols = [t.upper for t in item[next_p + 1 : end_tc] if _is_ident_tok(t)]
+        if t_tbl:
+            return (
+                None,
+                [],
+                {
+                    "sourceTable": table_name,
+                    "sourceSchema": table_schema,
+                    "sourceQualifiedName": table_qname,
+                    "targetTable": t_tbl,
+                    "targetSchema": t_schema,
+                    "targetQualifiedName": t_qname,
+                    "constraintName": cname,
+                    "columns": src_cols,
+                    "targetColumns": tgt_cols,
+                    "sourceFile": source_file,
+                    "startLine": line_no,
+                },
+                None,
+            )
+
+    if words_upper[0] in ("CONSTRAINT", "UNIQUE", "CHECK", "INDEX", "KEY"):
+        summary = " ".join(t.raw for t in item)[:120]
+        return None, [], None, summary
+
+    # Column definition: <col_name> <type[(...)]> [NOT NULL] [PRIMARY KEY] [REFERENCES ...]
+    if not _is_ident_tok(item[0]) or len(item) < 2:
+        return None, [], None, None
+
+    col_name = item[0].upper
+    type_parts = [item[1].upper]
+    pos = 2
+    if pos < len(item) and item[pos].raw == "(":
+        end_tp = _find_matching_paren(item, pos)
+        if end_tp != -1:
+            inner = ",".join(t.raw for t in item[pos + 1 : end_tp] if t.raw != ",")
+            type_parts.append(f"({inner})")
+            pos = end_tp + 1
+    data_type = "".join(type_parts)
+
+    rest_upper = [t.upper for t in item[pos:]]
+    is_pk = any(rest_upper[k] == "PRIMARY" and k + 1 < len(rest_upper) and rest_upper[k + 1] == "KEY" for k in range(len(rest_upper)))
+    not_null = any(rest_upper[k] == "NOT" and k + 1 < len(rest_upper) and rest_upper[k + 1] == "NULL" for k in range(len(rest_upper)))
+    nullable = not (is_pk or not_null)
+
+    inline_fk = None
+    if "REFERENCES" in rest_upper:
+        ref_rel_idx = pos + rest_upper.index("REFERENCES")
+        t_schema, t_tbl, t_qname, next_p, _exp = _parse_qualified_name(item, ref_rel_idx + 1, table_schema)
+        tgt_cols = []
+        if next_p < len(item) and item[next_p].raw == "(":
+            end_tc = _find_matching_paren(item, next_p)
+            if end_tc != -1:
+                tgt_cols = [t.upper for t in item[next_p + 1 : end_tc] if _is_ident_tok(t)]
+        if t_tbl:
+            inline_fk = {
+                "sourceTable": table_name,
+                "sourceSchema": table_schema,
+                "sourceQualifiedName": table_qname,
+                "targetTable": t_tbl,
+                "targetSchema": t_schema,
+                "targetQualifiedName": t_qname,
+                "constraintName": None,
+                "columns": [col_name],
+                "targetColumns": tgt_cols,
+                "sourceFile": source_file,
+                "startLine": line_no,
+            }
+
+    return (
+        {
+            "name": col_name,
+            "dataType": data_type,
+            "nullable": nullable,
+            "isPrimaryKey": is_pk,
+        },
+        [col_name] if is_pk else [],
+        inline_fk,
+        None,
+    )
+
+
 def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> Dict[str, Any]:
-    """Parse SQL DDL statements (SCHEMA, TABLE, COLUMN, PK, FK, INDEX, VIEW, PROCEDURE)."""
+    """Parse SQL DDL statements with schema-qualified object identity and nested block handling."""
     raw_text = file_path.read_text(encoding="utf-8", errors="replace")
-    cleaned = _strip_sql_comments(raw_text)
     src_name = relative_path or file_path.name
+
+    tokens = _tokenize_sql(raw_text)
+    statements = _split_statements(tokens)
 
     schemas: List[str] = []
     tables: List[Dict[str, Any]] = []
@@ -92,190 +505,152 @@ def parse_sql_ddl_file(file_path: Path, relative_path: Optional[str] = None) -> 
     procedures: List[Dict[str, Any]] = []
     diagnostics: List[str] = []
 
-    for m in re.finditer(r"\bCREATE\s+SCHEMA\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_\"`\[\]]+)", cleaned, flags=re.IGNORECASE):
-        schemas.append(_clean_ident(m.group(1)))
+    current_schema = "DEFAULT"
 
-    # CREATE TABLE <name> ( ... )
-    table_pattern = re.compile(
-        r"\bCREATE\s+(?:GLOBAL\s+TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_.\"`\[\]]+)\s*\(",
-        flags=re.IGNORECASE,
-    )
-    for m in table_pattern.finditer(cleaned):
-        raw_tname = m.group(1)
-        parts = [_clean_ident(p) for p in raw_tname.split(".")]
-        schema_name = parts[0] if len(parts) > 1 else (schemas[-1] if schemas else "DEFAULT")
-        table_name = parts[-1]
-        start_line = _line_number(cleaned, m.start())
+    for stmt in statements:
+        if not stmt:
+            continue
+        ups = [t.upper for t in stmt]
+        start_line = stmt[0].line
+        end_line = stmt[-1].line
 
-        # Find balanced closing parenthesis for table body
-        idx = m.end()
-        depth = 1
-        in_quote: Optional[str] = None
-        while idx < len(cleaned) and depth > 0:
-            ch = cleaned[idx]
-            if in_quote:
-                if ch == in_quote:
-                    in_quote = None
-            elif ch in ("'", '"'):
-                in_quote = ch
-            elif ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-            idx += 1
-
-        if depth != 0:
-            diagnostics.append(f"Unclosed CREATE TABLE definition for {table_name} at line {start_line}")
+        # USE <schema> or SET search_path TO <schema>
+        if ups[0] == "USE" and len(stmt) >= 2 and _is_ident_tok(stmt[1]):
+            current_schema = stmt[1].upper
+            if current_schema not in schemas:
+                schemas.append(current_schema)
             continue
 
-        body = cleaned[m.end() : idx - 1]
-        end_line = _line_number(cleaned, idx)
+        if ups[0] != "CREATE":
+            continue
 
-        columns: List[Dict[str, Any]] = []
-        pk_cols: List[str] = []
-        table_constraints: List[str] = []
+        pos = 1
+        while pos < len(stmt) and stmt[pos].upper in ("OR", "REPLACE", "GLOBAL", "TEMPORARY", "UNIQUE"):
+            pos += 1
+        if pos >= len(stmt):
+            continue
 
-        for item in _split_top_level_commas(body):
-            upper_item = item.upper()
-            if re.match(r"^(CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY\s*\(([^)]+)\)", upper_item):
-                pk_match = re.search(r"PRIMARY\s+KEY\s*\(([^)]+)\)", item, flags=re.IGNORECASE)
-                if pk_match:
-                    for c in pk_match.group(1).split(","):
-                        pk_cols.append(_clean_ident(c))
-                    table_constraints.append(f"PRIMARY KEY ({pk_match.group(1).strip()})")
+        obj_kind = stmt[pos].upper
+        pos += 1
+        # Optional IF NOT EXISTS
+        if pos + 2 < len(stmt) and stmt[pos].upper == "IF" and stmt[pos + 1].upper == "NOT" and stmt[pos + 2].upper == "EXISTS":
+            pos += 3
+
+        if obj_kind == "SCHEMA":
+            if pos < len(stmt) and _is_ident_tok(stmt[pos]):
+                current_schema = stmt[pos].upper
+                if current_schema not in schemas:
+                    schemas.append(current_schema)
+            continue
+
+        if obj_kind == "TABLE":
+            t_schema, t_name, t_qname, next_p, _exp = _parse_qualified_name(stmt, pos, current_schema)
+            if not t_name or next_p >= len(stmt) or stmt[next_p].raw != "(":
                 continue
+            end_p = _find_matching_paren(stmt, next_p)
+            if end_p == -1:
+                diagnostics.append(f"Unclosed CREATE TABLE definition for {t_qname} at line {start_line}")
+                continue
+            body_items = _split_top_level_comma_tokens(stmt[next_p + 1 : end_p])
+            columns: List[Dict[str, Any]] = []
+            pk_cols: List[str] = []
+            table_constraints: List[str] = []
+            for item in body_items:
+                col, pks, fk, ctext = _parse_table_item(item, t_schema, t_name, t_qname, src_name)
+                if col:
+                    columns.append(col)
+                pk_cols.extend(pks)
+                if fk:
+                    foreign_keys.append(fk)
+                if ctext:
+                    table_constraints.append(ctext)
 
-            fk_match = re.search(
-                r"(?:CONSTRAINT\s+([A-Za-z0-9_\"`\[\]]+)\s+)?FOREIGN\s+KEY\s*\(([^)]+)\)\s+REFERENCES\s+([A-Za-z0-9_.\"`\[\]]+)(?:\s*\(([^)]+)\))?",
-                item,
-                flags=re.IGNORECASE,
+            pk_set = set(pk_cols)
+            for col in columns:
+                if col["name"] in pk_set:
+                    col["isPrimaryKey"] = True
+                    col["nullable"] = False
+
+            tables.append(
+                {
+                    "name": t_name,
+                    "schemaName": t_schema,
+                    "qualifiedName": t_qname,
+                    "columns": columns,
+                    "primaryKeys": list(dict.fromkeys(pk_cols)),
+                    "constraints": table_constraints,
+                    "sourceFile": src_name,
+                    "startLine": start_line,
+                    "endLine": stmt[end_p].line,
+                }
             )
-            if fk_match:
-                cname = _clean_ident(fk_match.group(1)) if fk_match.group(1) else None
-                src_cols = [_clean_ident(c) for c in fk_match.group(2).split(",")]
-                tgt_tbl = _clean_ident(fk_match.group(3)).split(".")[-1]
-                tgt_cols = [_clean_ident(c) for c in fk_match.group(4).split(",")] if fk_match.group(4) else []
-                foreign_keys.append(
-                    {
-                        "sourceTable": table_name,
-                        "targetTable": tgt_tbl,
-                        "constraintName": cname,
-                        "columns": src_cols,
-                        "targetColumns": tgt_cols,
-                        "sourceFile": src_name,
-                        "startLine": start_line,
-                    }
-                )
+            continue
+
+        if obj_kind == "INDEX":
+            if pos >= len(stmt) or not _is_ident_tok(stmt[pos]):
                 continue
-
-            if re.match(r"^(CONSTRAINT|UNIQUE|CHECK|INDEX|KEY)\b", upper_item):
-                table_constraints.append(re.sub(r"\s+", " ", item)[:120])
+            idx_name = stmt[pos].upper
+            on_pos = next((k for k in range(pos + 1, len(stmt)) if stmt[k].upper == "ON"), -1)
+            if on_pos == -1:
                 continue
-
-            # Column definition: <col_name> <data_type...> [NOT NULL] [PRIMARY KEY] [REFERENCES ...]
-            col_match = re.match(r"^([A-Za-z0-9_\"`\[\]]+)\s+([A-Za-z0-9_]+(?:\s*\([^)]+\))?)(.*)$", item, flags=re.DOTALL)
-            if col_match:
-                col_name = _clean_ident(col_match.group(1))
-                data_type = re.sub(r"\s+", "", col_match.group(2).upper())
-                rest = col_match.group(3)
-                is_pk = bool(re.search(r"\bPRIMARY\s+KEY\b", rest, flags=re.IGNORECASE))
-                nullable = not bool(re.search(r"\bNOT\s+NULL\b", rest, flags=re.IGNORECASE)) and not is_pk
-                if is_pk:
-                    pk_cols.append(col_name)
-
-                inline_ref = re.search(r"\bREFERENCES\s+([A-Za-z0-9_.\"`\[\]]+)(?:\s*\(([^)]+)\))?", rest, flags=re.IGNORECASE)
-                if inline_ref:
-                    tgt_tbl = _clean_ident(inline_ref.group(1)).split(".")[-1]
-                    tgt_cols = [_clean_ident(c) for c in inline_ref.group(2).split(",")] if inline_ref.group(2) else []
-                    foreign_keys.append(
+            t_schema, t_name, t_qname, next_p, _exp = _parse_qualified_name(stmt, on_pos + 1, current_schema)
+            if t_name and next_p < len(stmt) and stmt[next_p].raw == "(":
+                end_p = _find_matching_paren(stmt, next_p)
+                if end_p != -1:
+                    idx_cols = [t.upper for t in stmt[next_p + 1 : end_p] if _is_ident_tok(t)]
+                    indexes.append(
                         {
-                            "sourceTable": table_name,
-                            "targetTable": tgt_tbl,
-                            "constraintName": None,
-                            "columns": [col_name],
-                            "targetColumns": tgt_cols,
-                            "sourceFile": src_name,
+                            "name": idx_name,
+                            "table": t_name,
+                            "schemaName": t_schema,
+                            "qualifiedTable": t_qname,
+                            "columns": idx_cols,
                             "startLine": start_line,
                         }
                     )
+            continue
 
-                columns.append(
+        if obj_kind == "VIEW":
+            v_schema, v_name, v_qname, next_p, _exp = _parse_qualified_name(stmt, pos, current_schema)
+            as_pos = next((k for k in range(next_p, len(stmt)) if stmt[k].upper == "AS"), -1)
+            if v_name and as_pos != -1:
+                body_toks = stmt[as_pos + 1 :]
+                ops = _extract_table_ops_from_tokens(body_toks, default_schema=v_schema)
+                views.append(
                     {
-                        "name": col_name,
-                        "dataType": data_type,
-                        "nullable": nullable,
-                        "isPrimaryKey": is_pk,
+                        "name": v_name,
+                        "schemaName": v_schema,
+                        "qualifiedName": v_qname,
+                        "dependencies": [op for op in ops if op["operation"] == "READS"],
+                        "sourceFile": src_name,
+                        "startLine": start_line,
+                        "endLine": end_line,
                     }
                 )
+            continue
 
-        for col in columns:
-            if col["name"] in pk_cols:
-                col["isPrimaryKey"] = True
-                col["nullable"] = False
-
-        tables.append(
-            {
-                "name": table_name,
-                "schemaName": schema_name,
-                "columns": columns,
-                "primaryKeys": list(dict.fromkeys(pk_cols)),
-                "constraints": table_constraints,
-                "sourceFile": src_name,
-                "startLine": start_line,
-                "endLine": end_line,
-            }
-        )
-
-    # CREATE [UNIQUE] INDEX <idx> ON <table> (<cols>)
-    for m in re.finditer(
-        r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_\"`\[\]]+)\s+ON\s+([A-Za-z0-9_.\"`\[\]]+)\s*\(([^)]+)\)",
-        cleaned,
-        flags=re.IGNORECASE,
-    ):
-        indexes.append(
-            {
-                "name": _clean_ident(m.group(1)),
-                "table": _clean_ident(m.group(2)).split(".")[-1],
-                "columns": [_clean_ident(c) for c in m.group(3).split(",")],
-                "startLine": _line_number(cleaned, m.start()),
-            }
-        )
-
-    # CREATE VIEW <name> AS <select...>
-    for m in re.finditer(
-        r"\bCREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+([A-Za-z0-9_.\"`\[\]]+)\s+AS\s+(.*?);",
-        cleaned,
-        flags=re.IGNORECASE | re.DOTALL,
-    ):
-        vname = _clean_ident(m.group(1)).split(".")[-1]
-        ops = extract_sql_table_ops(m.group(2))
-        views.append(
-            {
-                "name": vname,
-                "dependencies": [op["table"] for op in ops if op["operation"] == "READS"],
-                "sourceFile": src_name,
-                "startLine": _line_number(cleaned, m.start()),
-                "endLine": _line_number(cleaned, m.end()),
-            }
-        )
-
-    # CREATE PROCEDURE <name> ... BEGIN ... END
-    for m in re.finditer(
-        r"\bCREATE\s+(?:OR\s+REPLACE\s+)?PROCEDURE\s+([A-Za-z0-9_.\"`\[\]]+)\s*\([^)]*\)(.*?)(?:\bEND\b\s*;|\$\$)",
-        cleaned,
-        flags=re.IGNORECASE | re.DOTALL,
-    ):
-        pname = _clean_ident(m.group(1)).split(".")[-1]
-        ops = extract_sql_table_ops(m.group(2))
-        procedures.append(
-            {
-                "name": pname,
-                "tableOps": ops,
-                "sourceFile": src_name,
-                "startLine": _line_number(cleaned, m.start()),
-                "endLine": _line_number(cleaned, m.end()),
-            }
-        )
+        if obj_kind == "PROCEDURE":
+            sp_schema, sp_name, sp_qname, next_p, _exp = _parse_qualified_name(stmt, pos, current_schema)
+            if not sp_name:
+                continue
+            body_start = next_p
+            if body_start < len(stmt) and stmt[body_start].raw == "(":
+                end_params = _find_matching_paren(stmt, body_start)
+                if end_params != -1:
+                    body_start = end_params + 1
+            body_toks = stmt[body_start:]
+            ops = _extract_table_ops_from_tokens(body_toks, default_schema=sp_schema)
+            procedures.append(
+                {
+                    "name": sp_name,
+                    "schemaName": sp_schema,
+                    "qualifiedName": sp_qname,
+                    "tableOps": ops,
+                    "sourceFile": src_name,
+                    "startLine": start_line,
+                    "endLine": end_line,
+                }
+            )
 
     return {
         "status": "ok" if (tables or views or procedures or indexes) else "empty",

@@ -19,3 +19,4 @@ frontend/.vite/
 
 # Java build outputs (jar can be rebuilt with mvn package)
 parser/target/
+parser/dependency-reduced-pom.xml

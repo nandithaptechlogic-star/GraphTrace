@@ -16,6 +16,7 @@ SCHEMA_STATEMENTS = [
     "CREATE CONSTRAINT column_id_unique IF NOT EXISTS FOR (n:Column) REQUIRE n.id IS UNIQUE",
     "CREATE CONSTRAINT view_id_unique IF NOT EXISTS FOR (n:View) REQUIRE n.id IS UNIQUE",
     "CREATE CONSTRAINT proc_id_unique IF NOT EXISTS FOR (n:StoredProcedure) REQUIRE n.id IS UNIQUE",
+    "CREATE CONSTRAINT dyn_call_id_unique IF NOT EXISTS FOR (n:DynamicCallTarget) REQUIRE n.id IS UNIQUE",
     "CREATE INDEX program_name_idx IF NOT EXISTS FOR (n:Program) ON (n.name)",
     "CREATE INDEX section_name_idx IF NOT EXISTS FOR (n:Section) ON (n.name)",
     "CREATE INDEX paragraph_name_idx IF NOT EXISTS FOR (n:Paragraph) ON (n.name)",

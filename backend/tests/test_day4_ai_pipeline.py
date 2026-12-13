@@ -156,3 +156,41 @@ def test_stage6_copybook_and_database_schema_ai_templates():
     assert r_fk["status"] == "ok"
     assert r_fk["approvedTemplate"] == "DATABASE_SCHEMA_INFO"
     assert "ACCOUNT_MASTER" in r_fk["answer"].upper()
+
+
+def test_priority4_combined_call_and_read_and_landscape_citations():
+    import asyncio
+
+    seed = client.post("/api/ingest/samples", data={"include_schemas": "true"})
+    assert seed.status_code == 200
+    settings = get_settings()
+
+    # Combined multi-facet question: must include BOTH CALLS and READS evidence for BATCHSET
+    r_comb = asyncio.run(
+        run_nl_query(
+            "What does BATCHSET call and read?",
+            db=db_manager,
+            settings=settings,
+            provider=DisabledAIProvider(),
+        )
+    )
+    assert r_comb["status"] == "ok"
+    assert r_comb["approvedTemplate"] == "PROGRAM_CAPABILITIES_AND_DEPENDENCIES"
+    ans_upper = r_comb["answer"].upper()
+    assert "RPTGEN" in ans_upper or "ACCTMGR" in ans_upper
+    assert "DAILYTXN.DAT" in ans_upper
+    assert len(r_comb["citations"]) >= 2
+
+    # Landscape overview must populate citations (fixing program vs programId mismatch)
+    r_land = asyncio.run(
+        run_nl_query(
+            "What are the main applications and structure in this repository?",
+            db=db_manager,
+            settings=settings,
+            provider=DisabledAIProvider(),
+        )
+    )
+    assert r_land["status"] == "ok"
+    assert r_land["approvedTemplate"] == "LANDSCAPE_OVERVIEW"
+    assert len(r_land["citations"]) >= 1
+    assert any(c.get("sourceFile") for c in r_land["citations"])

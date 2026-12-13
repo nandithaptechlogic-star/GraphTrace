@@ -98,3 +98,22 @@ Audited directly against `App.tsx`, `GraphCanvas.tsx`, `SidebarControls.tsx`, `R
 - **Frontend Build (`npm.cmd run build`):** Executed unmodified: exited `0` in `9.62s` (`dist/assets/index-C6OzSd-g.js` = `757.26 kB`, exceeding Vite's 500 kB chunk warning threshold).
 - **Frontend Automated Test Gap:** **FAIL** — Zero automated Vitest, Jest, or Playwright regression tests exist under `frontend/`.
 - **Clean-Environment Reproducibility:** `java -jar parser\target\cognivex-cobol-parser.jar`, `Invoke-RestMethod http://127.0.0.1:8000/api/health`, `start-local.ps1`, and `stop-local.ps1` match `docs/BUILD_FROM_SCRATCH.md`. Full provisioning on a fresh OS without `.local-services` caches was not separately executed.
+
+---
+
+## Post-Remediation Verification Summary
+
+All five independent remediation priorities plus automated frontend regression tests were verified across live FastAPI (`127.0.0.1:8000`), live Neo4j 5.26.0 (`7687`), Vite (`127.0.0.1:5173`), headless browser checks, Vitest, and `pytest`:
+
+1. **Full Backend Suite (`python -m pytest tests -v`):** **`28 passed, 0 failed`** in `392.35s` (all 23 original unmodified tests + 5 new regression tests covering GitHub credential store/timeout cleanup, malicious ZIP/bomb/traversal extraction, multi-schema SQL & qualified `EXEC SQL`, COBOL original/expanded provenance + spacing + dynamic call + `PERFORM THRU`, and combined AI intent + `LANDSCAPE_OVERVIEW` citations).
+2. **Automated Frontend Regression Suite & Production Build:**
+   - `npm.cmd test` (Vitest 5.1.2 + React Testing Library): **`2 passed files, 8 passed tests`** (`exportSvg.test.ts` + `App.test.tsx`: theme toggle & `localStorage` persistence, search & no-match state, Reset state clearing, out-of-order async node selection guard, AI-selected node sync & `[data-testid="ai-provider-badge"]`, `[data-testid="impact-truncated-banner"]`, JSON/CSV/SVG export triggers + compound `:parent` group rectangles, mobile viewport & `Escape` modal dismissal).
+   - `npm.cmd run build` (`tsc -b && vite build`): **Passed with 0 TypeScript errors** (`dist/assets/index-CDbdcK5A.js` built in `13.65s`).
+3. **Live Browser End-to-End Verification (`http://127.0.0.1:5173`):**
+   - **Desktop (`1440x900`), Tablet (`1024x768`), Mobile (`390x844`)**: **0 console errors, 0 page/network errors**, zero horizontal overflow (`scrollWidth <= innerWidth + 2`), critical header controls visible and unclipped on Mobile (`390x844`).
+   - **AI Combined Query (`"What does BATCHSET call and read?"`)**: Verified live badge `"Provider: ollama:qwen2.5-coder:7b"`, `"AI Interpretation (grounded in 5 Neo4j rows)"`, both `CALLS` (`ACCTMGR`, `RPTGEN`) and `READS` (`DAILYTXN.DAT`) returned with `6` citations, and `Details` tab immediately synchronized to `BATCHSET` without clicking the canvas.
+   - **UI Fixes Verified**: `"Group by System"` + `JSON`/`CSV`/`SVG` exports triggered cleanly; `Escape` closed `Ingest Project` modal; `Reset` cleared search and inspector selection cleanly.
+4. **Honest Remaining Unverified / Partial Scope:**
+   - **Live Hosted Cloud AI (`GeminiProvider` / `OpenAICompatibleProvider`)**: Remains **NOT VERIFIED** because no external `GEMINI_API_KEY` or `HOSTED_AI_API_KEY` is configured locally.
+   - **Live Private GitHub Repository Clone**: Security guarantees of the credential helper & error scrubbing are **PASS** via mocked/timeout tests, while cloning an actual private remote repository over HTTPS with a live PAT remains **NOT VERIFIED**.
+   - **Full OS Clean-Room Provisioning**: Remains **NOT VERIFIED** outside the workspace `.local-services` environment.

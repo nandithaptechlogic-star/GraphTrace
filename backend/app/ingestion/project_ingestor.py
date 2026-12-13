@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import subprocess
 import tempfile
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
+from urllib.parse import quote
 import zipfile
 
 from app.config import Settings
@@ -31,7 +34,11 @@ IGNORED_DIRS = {
 
 MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+MAX_SINGLE_EXTRACTED_FILE_BYTES = 5 * 1024 * 1024
 MAX_PROJECT_FILES = 1000
+STREAM_CHUNK_BYTES = 65536
+
+logger = logging.getLogger("cognivex.ingest")
 
 GITHUB_URL_RE = re.compile(
     r"^https://github\.com/([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+?)(?:\.git)?/?$"
@@ -45,7 +52,11 @@ class ProjectIngestionError(ValueError):
 def _sanitize_token_text(text: str, token: Optional[str]) -> str:
     if not token:
         return text
-    return text.replace(token, "***")
+    redacted = text.replace(token, "***")
+    encoded = quote(token, safe="")
+    if encoded and encoded != token:
+        redacted = redacted.replace(encoded, "***")
+    return redacted
 
 
 def discover_and_ingest_project(
@@ -162,19 +173,28 @@ def discover_and_ingest_project(
 
 def ingest_zip_archive(
     db: Neo4jManager,
-    zip_bytes: bytes,
+    zip_source: Union[bytes, Path],
     archive_name: str,
     settings: Settings,
     explicit_system: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Safely extract a project ZIP archive with ZIP-slip and bomb protection."""
-    if not zip_bytes:
-        raise ProjectIngestionError("Uploaded ZIP archive is empty.")
-    if len(zip_bytes) > MAX_ARCHIVE_BYTES:
+    """Safely extract a project ZIP archive with streamed size, ZIP-slip, and symlink protection."""
+    if isinstance(zip_source, Path):
+        if not zip_source.exists() or zip_source.stat().st_size == 0:
+            raise ProjectIngestionError("Uploaded ZIP archive is empty.")
+        archive_size = zip_source.stat().st_size
+        zf_input: Union[Path, io.BytesIO] = zip_source
+    else:
+        if not zip_source:
+            raise ProjectIngestionError("Uploaded ZIP archive is empty.")
+        archive_size = len(zip_source)
+        zf_input = io.BytesIO(zip_source)
+
+    if archive_size > MAX_ARCHIVE_BYTES:
         raise ProjectIngestionError(f"ZIP archive exceeds {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB limit.")
 
     try:
-        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+        zf = zipfile.ZipFile(zf_input)
     except (zipfile.BadZipFile, OSError) as exc:
         raise ProjectIngestionError(f"Corrupt or invalid ZIP archive '{archive_name}': {exc}") from exc
 
@@ -192,15 +212,21 @@ def ingest_zip_archive(
             if (info.external_attr >> 16) & 0o170000 == 0o120000:
                 raise ProjectIngestionError(f"Unsafe symlink entry rejected in ZIP: {info.filename}")
 
-            total_uncompressed += info.file_size
-            if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
+            if info.file_size > MAX_SINGLE_EXTRACTED_FILE_BYTES:
                 raise ProjectIngestionError(
-                    f"Extracted ZIP size exceeds {MAX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB safety limit."
+                    f"Declared entry '{info.filename}' exceeds {MAX_SINGLE_EXTRACTED_FILE_BYTES // (1024 * 1024)} MB per-file limit."
                 )
 
             norm_name = info.filename.replace("\\", "/")
+            if "\x00" in norm_name:
+                raise ProjectIngestionError(f"Invalid null byte in ZIP entry: {info.filename}")
             posix_parts = PurePosixPath(norm_name).parts
-            if norm_name.startswith("/") or ".." in posix_parts or re.match(r"^[A-Za-z]:", norm_name):
+            if (
+                not posix_parts
+                or norm_name.startswith("/")
+                or ".." in posix_parts
+                or re.match(r"^[A-Za-z]:", norm_name)
+            ):
                 raise ProjectIngestionError(f"ZIP-slip path traversal rejected: {info.filename}")
 
             dest = (extract_root / norm_name).resolve()
@@ -208,8 +234,26 @@ def ingest_zip_archive(
                 raise ProjectIngestionError(f"ZIP-slip target outside sandbox rejected: {info.filename}")
 
             dest.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info, "r") as src, open(dest, "wb") as out:
-                out.write(src.read())
+            entry_bytes = 0
+            try:
+                with zf.open(info, "r") as src, open(dest, "wb") as out:
+                    while True:
+                        chunk = src.read(STREAM_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        entry_bytes += len(chunk)
+                        total_uncompressed += len(chunk)
+                        if entry_bytes > MAX_SINGLE_EXTRACTED_FILE_BYTES:
+                            raise ProjectIngestionError(
+                                f"Extracted file '{info.filename}' exceeds {MAX_SINGLE_EXTRACTED_FILE_BYTES // (1024 * 1024)} MB per-file limit."
+                            )
+                        if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
+                            raise ProjectIngestionError(
+                                f"Extracted ZIP size exceeds {MAX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB streamed safety limit."
+                            )
+                        out.write(chunk)
+            except (zipfile.BadZipFile, RuntimeError, OSError, EOFError) as exc:
+                raise ProjectIngestionError(f"Failed while extracting ZIP entry '{info.filename}': {exc}") from exc
 
         return discover_and_ingest_project(
             db=db,
@@ -238,38 +282,69 @@ def ingest_github_repo(
         )
 
     owner, repo = m.group(1), m.group(2)
+    if owner in (".", "..") or repo in (".", ".."):
+        raise ProjectIngestionError("Invalid GitHub owner or repository name.")
+
     canonical_url = f"https://github.com/{owner}/{repo}.git"
     safe_branch = (branch or "").strip() or None
-    if safe_branch and not re.match(r"^[A-Za-z0-9._/\-]{1,120}$", safe_branch):
+    if safe_branch and not re.match(r"^[A-Za-z0-9._/][A-Za-z0-9._/\-]{0,119}$", safe_branch):
         raise ProjectIngestionError("Invalid branch or tag name.")
 
     token = (access_token or "").strip() or None
-    clone_url = (
-        f"https://x-access-token:{token}@github.com/{owner}/{repo}.git"
-        if token
-        else canonical_url
-    )
+    if token and ("\n" in token or "\r" in token or "\x00" in token):
+        raise ProjectIngestionError("Invalid GitHub access token format.")
 
     with tempfile.TemporaryDirectory(prefix="cognivex_gh_") as tmpdir:
         repo_dir = Path(tmpdir) / repo
-        cmd = ["git", "clone", "--depth", "1"]
-        if safe_branch:
-            cmd.extend(["--branch", safe_branch])
-        cmd.extend([clone_url, str(repo_dir)])
-
-        env = os.environ.copy()
-        env["GIT_TERMINAL_PROMPT"] = "0"
-
+        cred_dir = tempfile.TemporaryDirectory(prefix="cognivex_cred_")
+        creds_file: Optional[Path] = None
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
-        except subprocess.TimeoutExpired as exc:
-            raise ProjectIngestionError("GitHub clone timed out after 60 seconds.") from exc
-        except OSError as exc:
-            raise ProjectIngestionError(f"Git executable unavailable: {exc}") from exc
+            cmd = ["git"]
+            if token:
+                creds_file = Path(cred_dir.name) / "git-credentials"
+                encoded_token = quote(token, safe="")
+                creds_file.write_text(
+                    f"https://x-access-token:{encoded_token}@github.com\n",
+                    encoding="utf-8",
+                )
+                os.chmod(creds_file, stat.S_IRUSR | stat.S_IWUSR)
+                # Reset inherited credential helpers so only this scoped 0600 file supplies creds
+                cmd.extend([
+                    "-c", "credential.helper=",
+                    "-c", f"credential.helper=store --file={creds_file.as_posix()}",
+                    "-c", "credential.interactive=never",
+                ])
 
-        if proc.returncode != 0:
-            err_msg = _sanitize_token_text((proc.stderr or proc.stdout or "Clone failed").strip(), token)
-            raise ProjectIngestionError(f"Failed to clone GitHub repository: {err_msg}")
+            cmd.extend(["clone", "--depth", "1"])
+            if safe_branch:
+                cmd.extend(["--branch", safe_branch])
+            cmd.extend([canonical_url, str(repo_dir)])
+
+            env = os.environ.copy()
+            env["GIT_TERMINAL_PROMPT"] = "0"
+            env["GCM_INTERACTIVE"] = "never"
+
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env)
+            except subprocess.TimeoutExpired as exc:
+                raise ProjectIngestionError("GitHub clone timed out after 60 seconds.") from exc
+            except OSError as exc:
+                raise ProjectIngestionError(
+                    _sanitize_token_text(f"Git executable unavailable: {exc}", token)
+                ) from exc
+
+            if proc.returncode != 0:
+                err_msg = _sanitize_token_text((proc.stderr or proc.stdout or "Clone failed").strip(), token)
+                logger.warning("GitHub clone failed for %s/%s: %s", owner, repo, err_msg)
+                raise ProjectIngestionError(f"Failed to clone GitHub repository: {err_msg}")
+        finally:
+            if creds_file is not None and creds_file.exists():
+                try:
+                    creds_file.write_bytes(b"\x00" * creds_file.stat().st_size)
+                    creds_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            cred_dir.cleanup()
 
         # Capture actual resolved branch and commit SHA for provenance
         br_proc = subprocess.run(

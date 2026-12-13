@@ -51,3 +51,19 @@
 | **Audit 6 (GitHub)** | Live remote GitHub repository `git clone` (public & private PAT) | Only invalid URL rejection, branch checks, and PAT redaction were tested locally; live remote `github.com` clone was not executed |
 | **Audit 7 (Export)** | Byte-level disk inspection of downloaded `.json`, `.csv`, `.svg` files | Browser sandbox confirmed `PNG` bytes (`1,732,300 B`) and clean button execution (`0` errors), while sandbox rules blocked reading exported `.svg`/data downloads from disk |
 | **Audit 4 (Hosted AI)** | Live hosted `GeminiProvider` / `OpenAICompatibleProvider` calls | No external API keys (`GEMINI_API_KEY` / `HOSTED_AI_API_KEY`) configured in environment |
+
+---
+
+## Post-Remediation Acceptance Status
+
+*(No numerical project score assigned, per remediation specification.)*
+
+| Capability Area | Pre-Remediation Status | Post-Remediation Status | Supporting Verification Evidence |
+|---|---|---|---|
+| **Priority 1 — Security (GitHub Auth & Malicious ZIPs)** | **PARTIAL / FAIL** | **PASS** *(Private live remote PAT remains **NOT VERIFIED**)* | `project_ingestor.py` temporary `0o600` credential helper + scrubbed errors; streamed `65536`-byte ZIP extraction + 25 MB streamed upload limit; `test_security_malicious_zips_and_cleanup` & `test_security_github_credential_store_and_timeout_cleanup` pass. `GraphCanvas.tsx` `csvCell` formula neutralization added. |
+| **Priority 2 — COBOL Semantic Correctness** | **PARTIAL** | **PASS** | `CobolAstExporter.java` recursive copybook line map (`startLine` + `expandedStartLine` + `provenanceStatus`), `CharStream.getText(Interval)` condition spacing, `DynamicCallTarget` (`DYNAMIC_CALLS`), ordered `PERFORM A THRU B` ranges; live Neo4j `ACCTMGR` verified + `test_cobol_semantic_provenance_conditions_dynamic_call_and_perform_thru` passes. |
+| **Priority 3 — SQL Schema Correctness** | **PARTIAL** | **PASS** | Lexical SQL tokenizer + block-depth statement splitter (`sql_parser.py`), `SCHEMA.OBJECT` identity (`sql_ingestor.py`), `EXEC SQL` schema-qualified vs `AMBIGUOUS` routing (`graph_ingestor.py`); `test_sql_multi_schema_nested_procedure_and_qualified_exec_sql` passes. |
+| **Priority 4 — AI Query Routing, Citations & Provider Visibility** | **PARTIAL** | **PASS** *(Hosted external APIs remain **NOT VERIFIED**)* | Combined facet routing (`PROGRAM_CAPABILITIES_AND_DEPENDENCIES`), fixed `LANDSCAPE_OVERVIEW` `programId` citations, qualified SQL resolution in `_resolve_entities`, visible `Provider:` badge + label in `RightInspector.tsx`; `test_priority4_combined_call_and_read_and_landscape_citations` passes + live browser verified (`ollama:qwen2.5-coder:7b`). |
+| **Priority 5 — UI State Synchronization & Exports** | **PARTIAL** | **PASS** | AI resolution syncs `Details` inspector (`App.tsx`), monotonic async race guards, `[data-testid="impact-truncated-banner"]` (`RightInspector.tsx`), compound `:parent` group rectangles in SVG export (`exportSvg.ts` / `GraphCanvas.tsx`); Vitest (`8/8`) + `vite build` + Desktop/Tablet/Mobile browser checks (`0` console errors). |
+| **Priority 6 — Scale Non-Regression (500–10,000 nodes)** | **PASS** | **PASS** *(Client-side compound grouping remains **PARTIAL** on single page)* | Re-verified 501–10,000 nodes on live Neo4j: `67.6ms` Cold / `10.6ms` Warm overview at 10k nodes (`47,694 B`, `truncated: true`), clean 217-node / 452-edge banking baseline restored. |
+| **Priority 7 — Automated Frontend & Backend Regressions** | **PARTIAL** | **PASS** | `pytest tests -v`: **`28/28 passed`** (`392.35s`); Vitest: **`8/8 passed`** (`11.69s`); `tsc -b && vite build` clean (`13.65s`). |

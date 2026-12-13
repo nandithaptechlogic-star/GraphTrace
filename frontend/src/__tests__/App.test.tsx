@@ -1,0 +1,364 @@
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../api/client';
+import App from '../App';
+import type {
+  AIQueryResponse,
+  GraphNode,
+  ImpactResponse,
+  NodeDetails,
+  SubgraphResponse,
+} from '../types/graph';
+
+const mockCyNodes: Array<{
+  id: () => string;
+  isParent: () => boolean;
+  position: () => { x: number; y: number };
+  boundingBox: () => { x1: number; y1: number; x2: number; y2: number };
+  data: (k: string) => unknown;
+}> = [
+  {
+    id: () => 'group:BANKING_CORE',
+    isParent: () => true,
+    position: () => ({ x: 180, y: 120 }),
+    boundingBox: () => ({ x1: 40, y1: 30, x2: 320, y2: 210 }),
+    data: (k: string) => (k === 'label' ? 'BANKING_CORE' : undefined),
+  },
+  {
+    id: () => 'prog:BATCHSET',
+    isParent: () => false,
+    position: () => ({ x: 120, y: 100 }),
+    boundingBox: () => ({ x1: 80, y1: 80, x2: 160, y2: 120 }),
+    data: (k: string) => (k === 'label' ? 'BATCHSET' : k === 'nodeType' ? 'Program' : undefined),
+  },
+  {
+    id: () => 'prog:ACCTMGR',
+    isParent: () => false,
+    position: () => ({ x: 240, y: 140 }),
+    boundingBox: () => ({ x1: 200, y1: 120, x2: 280, y2: 160 }),
+    data: (k: string) => (k === 'label' ? 'ACCTMGR' : k === 'nodeType' ? 'Program' : undefined),
+  },
+];
+
+vi.mock('cytoscape', () => {
+  const mkCollection = (items: typeof mockCyNodes) => ({
+    length: items.length,
+    filter: (fn: ((item: (typeof mockCyNodes)[number]) => boolean) | string) => {
+      if (typeof fn === 'string') {
+        if (fn === ':parent') return mkCollection(items.filter((x) => x.isParent()));
+        return mkCollection(items);
+      }
+      return mkCollection(items.filter(fn));
+    },
+    map: <T,>(fn: (item: (typeof mockCyNodes)[number]) => T) => items.map(fn),
+    forEach: (fn: (item: (typeof mockCyNodes)[number]) => void) => items.forEach(fn),
+  });
+
+  const cyFactory = () => ({
+    on: vi.fn(),
+    destroy: vi.fn(),
+    resize: vi.fn(),
+    fit: vi.fn(),
+    zoom: vi.fn(() => 1),
+    batch: (cb: () => void) => cb(),
+    elements: () => ({ remove: vi.fn() }),
+    add: vi.fn(),
+    layout: () => ({ run: vi.fn() }),
+    style: () => ({ update: vi.fn() }),
+    nodes: (selector?: string) =>
+      selector === ':parent'
+        ? mkCollection(mockCyNodes.filter((n) => n.isParent()))
+        : mkCollection(mockCyNodes),
+    edges: () => ({
+      map: <T,>(fn: (e: { source: () => { id: () => string }; target: () => { id: () => string }; data: (k: string) => string }) => T) =>
+        [
+          {
+            source: () => ({ id: () => 'prog:BATCHSET' }),
+            target: () => ({ id: () => 'prog:ACCTMGR' }),
+            data: () => 'CALLS',
+          },
+        ].map(fn),
+      forEach: vi.fn(),
+    }),
+    png: () => 'data:image/png;base64,AAAA',
+    $id: () => ({ addClass: vi.fn(), empty: false }),
+  });
+  (cyFactory as unknown as { use: () => void }).use = vi.fn();
+  return { default: cyFactory };
+});
+
+vi.mock('cytoscape-dagre', () => ({ default: {} }));
+
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+const NODE_BATCHSET: GraphNode = {
+  id: 'prog:BATCHSET',
+  label: 'BATCHSET',
+  nodeType: 'Program',
+  properties: {
+    programId: 'BATCHSET',
+    system: 'BANKING_CORE',
+    sourceFile: 'BATCHSET.cbl',
+    startLine: 1,
+  },
+};
+
+const NODE_ACCTMGR: GraphNode = {
+  id: 'prog:ACCTMGR',
+  label: 'ACCTMGR',
+  nodeType: 'Program',
+  properties: {
+    programId: 'ACCTMGR',
+    system: 'BANKING_CORE',
+    sourceFile: 'ACCTMGR.cbl',
+    startLine: 1,
+    expandedStartLine: 1,
+  },
+};
+
+const BASE_OVERVIEW: SubgraphResponse = {
+  nodes: [NODE_BATCHSET, NODE_ACCTMGR],
+  edges: [
+    {
+      id: 'e1',
+      source: 'prog:BATCHSET',
+      target: 'prog:ACCTMGR',
+      type: 'CALLS',
+      properties: { sourceFile: 'BATCHSET.cbl', startLine: 72 },
+    },
+  ],
+  truncated: false,
+  hasMore: false,
+  offset: 0,
+  limit: 140,
+};
+
+const DETAILS_BATCHSET: NodeDetails = {
+  node: NODE_BATCHSET,
+  outgoing: [{ relType: 'CALLS', relProps: {}, node: NODE_ACCTMGR }],
+  incoming: [],
+  sourceSnippet: { file: 'BATCHSET.cbl', lines: [{ line: 1, text: '       PROGRAM-ID. BATCHSET.' }] },
+};
+
+const DETAILS_ACCTMGR: NodeDetails = {
+  node: NODE_ACCTMGR,
+  outgoing: [],
+  incoming: [{ relType: 'CALLS', relProps: {}, node: NODE_BATCHSET }],
+  sourceSnippet: { file: 'ACCTMGR.cbl', lines: [{ line: 1, text: '       PROGRAM-ID. ACCTMGR.' }] },
+};
+
+describe('CogniVex App UI & State Regression Suite', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.dataset.theme = 'light';
+    vi.restoreAllMocks();
+
+    vi.spyOn(api, 'health').mockResolvedValue({
+      status: 'ok',
+      service: 'cognivex',
+      ai_provider: 'ollama',
+      neo4j: { connected: true, database: 'neo4j', uri_scheme: 'bolt' },
+    });
+    vi.spyOn(api, 'stats').mockResolvedValue({
+      totalNodes: 217,
+      totalEdges: 320,
+      isEmpty: false,
+      nodesByType: { Program: 4, File: 3 },
+      edgesByType: { CALLS: 5, READS: 4 },
+    });
+    vi.spyOn(api, 'overview').mockResolvedValue(BASE_OVERVIEW);
+    vi.spyOn(api, 'nodeDetails').mockImplementation(async (id: string) =>
+      id === NODE_ACCTMGR.id ? DETAILS_ACCTMGR : DETAILS_BATCHSET,
+    );
+    vi.spyOn(api, 'search').mockImplementation(async (q: string) => ({
+      query: q,
+      count: q.includes('NOPE') ? 0 : 1,
+      results: q.includes('NOPE') ? [] : [NODE_ACCTMGR],
+    }));
+    vi.spyOn(api, 'expand').mockResolvedValue({
+      nodes: [NODE_ACCTMGR, NODE_BATCHSET],
+      edges: BASE_OVERVIEW.edges,
+      truncated: false,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('switches themes and persists preference to localStorage', async () => {
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const themeBtn = screen.getByRole('button', { name: /Switch to dark theme/i });
+    fireEvent.click(themeBtn);
+
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(localStorage.getItem('cognivex-theme')).toBe('dark');
+  });
+
+  it('shows search results, no-match feedback, and expands picked node', async () => {
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    fireEvent.change(searchInput, { target: { value: 'NOPE_ENTITY' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/No matching entities found/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(searchInput, { target: { value: 'ACCTMGR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Program\s*ACCTMGR/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
+    await waitFor(() => {
+      expect(api.expand).toHaveBeenCalledWith(NODE_ACCTMGR.id, 50);
+      expect(screen.getByRole('heading', { name: 'ACCTMGR' })).toBeInTheDocument();
+    });
+  });
+
+  it('synchronizes Details inspector when AI resolves an entity and shows provider badge', async () => {
+    const aiRes: AIQueryResponse = {
+      question: 'What does BATCHSET call and read?',
+      status: 'ok',
+      intent: 'program_combined',
+      approvedTemplate: 'PROGRAM_CAPABILITIES_AND_DEPENDENCIES',
+      resolvedEntities: [NODE_BATCHSET],
+      answer: 'BATCHSET calls ACCTMGR and reads DAILYTXN.DAT.',
+      evidencePaths: [{ programId: 'BATCHSET', calls: ['ACCTMGR'], reads: ['DAILYTXN.DAT'] }],
+      citations: [{ entity: 'BATCHSET', nodeType: 'Program', sourceFile: 'BATCHSET.cbl', startLine: 72 }],
+      subgraph: BASE_OVERVIEW,
+      providerUsed: 'ollama:qwen2.5:1.5b',
+    };
+    vi.spyOn(api, 'askAI').mockResolvedValue(aiRes);
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const askInput = screen.getByPlaceholderText(/Ask in plain English/i);
+    fireEvent.change(askInput, { target: { value: 'What does BATCHSET call and read?' } });
+    fireEvent.click(screen.getByRole('button', { name: /Ask AI/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-provider-badge')).toHaveTextContent('Provider: ollama:qwen2.5:1.5b');
+      expect(screen.getByText(/AI Interpretation \(grounded in 1 Neo4j rows\)/i)).toBeInTheDocument();
+    });
+
+    // Switch to Details tab: inspector must already be synchronized to BATCHSET without clicking again
+    fireEvent.click(screen.getByRole('button', { name: /Details/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'BATCHSET' })).toBeInTheDocument();
+    });
+  });
+
+  it('displays truncation banner when impactData.truncated is true and handles out-of-order node selection', async () => {
+    let resolveSlow!: (d: NodeDetails) => void;
+    const slowPromise = new Promise<NodeDetails>((res) => {
+      resolveSlow = res;
+    });
+    vi.spyOn(api, 'nodeDetails').mockImplementation(async (id: string) => {
+      if (id === NODE_BATCHSET.id) return slowPromise;
+      return DETAILS_ACCTMGR;
+    });
+
+    const truncatedImpact: ImpactResponse = {
+      target: NODE_ACCTMGR,
+      direction: 'both',
+      maxDepth: 4,
+      cycleDetected: false,
+      truncated: true,
+      directCount: 1,
+      indirectCount: 2,
+      upstream: [],
+      downstream: [],
+      subgraph: { ...BASE_OVERVIEW, truncated: false },
+      disclaimer: 'Static dependency notice',
+    };
+    vi.spyOn(api, 'impact').mockResolvedValue(truncatedImpact);
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    // Select BATCHSET (slow) then pick ACCTMGR (fast) via search
+    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    fireEvent.change(searchInput, { target: { value: 'ACCTMGR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    await waitFor(() => screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'ACCTMGR' })).toBeInTheDocument());
+
+    // Resolve slow promise late; UI must remain on ACCTMGR
+    resolveSlow(DETAILS_BATCHSET);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'ACCTMGR' })).toBeInTheDocument());
+
+    // Switch to Impact tab and run impact -> truncated banner renders
+    fireEvent.click(screen.getByRole('button', { name: 'Impact' }));
+    fireEvent.click(screen.getByRole('button', { name: /Run Impact on ACCTMGR/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('impact-truncated-banner')).toBeInTheDocument();
+    });
+  });
+
+  it('clears search, selection, filters, and grouping on Reset and triggers JSON/CSV/SVG exports', async () => {
+    const createObjectUrlMock = vi.fn(() => 'blob:cognivex-test');
+    const revokeObjectUrlMock = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectUrlMock, writable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectUrlMock, writable: true });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i) as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: 'ACCTMGR' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Program\s*ACCTMGR/i })).toBeInTheDocument());
+
+    // Toggle a filter chip & trigger Reset
+    const programChip = screen.getByRole('button', { name: /^Program \(4\)$/i });
+    fireEvent.click(programChip);
+    expect(programChip).not.toHaveClass('on');
+    fireEvent.click(screen.getByRole('button', { name: /Reset/i }));
+    expect(searchInput.value).toBe('');
+    expect(screen.getByRole('button', { name: /^Program \(4\)$/i })).toHaveClass('on');
+
+    // Exports JSON, CSV, SVG cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    fireEvent.click(screen.getByRole('button', { name: 'CSV' }));
+    fireEvent.click(screen.getByRole('button', { name: 'SVG' }));
+    expect(createObjectUrlMock).toHaveBeenCalledTimes(3);
+    expect(clickSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps critical controls visible and dismisses modals with Escape at mobile viewport width', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 390, writable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 844, writable: true });
+    window.dispatchEvent(new Event('resize'));
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const ingestBtn = screen.getByRole('button', { name: /Ingest Project/i });
+    expect(ingestBtn).toBeVisible();
+    expect(screen.getByRole('button', { name: /Neo4j Live/i })).toBeVisible();
+
+    fireEvent.click(ingestBtn);
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});

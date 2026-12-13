@@ -113,3 +113,123 @@ def test_upload_rejects_malformed_and_invalid_extension():
     res2 = resp2.json()["results"][0]
     assert res2["status"] == "error"
     assert "syntax error" in res2["error"].lower()
+
+
+def test_cobol_semantic_provenance_conditions_dynamic_call_and_perform_thru(tmp_path):
+    """Verify nested copybook line mapping, whitespace-preserved rules, dynamic CALL, and PERFORM THRU range."""
+    # 1. Original vs expanded provenance on ACCTMGR.cbl (after two COPY statements)
+    calls = db_manager.run_read(
+        """
+        MATCH (a:Program {programId: 'ACCTMGR'})-[r:CALLS]->(b:Program {programId: 'AUDITLOG'})
+        RETURN r.sourceFile AS src, r.startLine AS origLine, r.expandedStartLine AS expLine, r.provenanceStatus AS pstat
+        """
+    )
+    assert calls[0]["src"] == "ACCTMGR.cbl"
+    assert calls[0]["origLine"] == 62  # Exact raw line in ACCTMGR.cbl (before fix was shifted to 107)
+    assert calls[0]["expLine"] == 107
+    assert calls[0]["pstat"] == "exact"
+
+    # Business rules preserve whitespace/operators verbatim from token stream
+    rules = db_manager.run_read(
+        "MATCH (p:Program {programId: 'RATECALC'})-[:APPLIES]->(br:BusinessRule) RETURN br.condition AS cond"
+    )
+    conds = {r["cond"] for r in rules}
+    assert "SEG-PREMIUM OR SEG-CORPORATE" in conds
+    assert "ACCT-FROZEN OR ACCT-CLOSED" in conds
+
+    # 2. Nested copybooks + dynamic CALL + PERFORM A THRU C with intermediate paragraph B + COPY REPLACING
+    cb_dir = tmp_path / "cbs"
+    cb_dir.mkdir()
+    (cb_dir / "INNERCPY.cpy").write_text(
+        "       05  INNER-VAL PIC X(08) VALUE 'TARGETP'.\n",
+        encoding="utf-8",
+    )
+    (cb_dir / "OUTERCPY.cpy").write_text(
+        "       01  OUTER-REC.\n           COPY INNERCPY.\n       05  OUTER-FLAG PIC X.\n",
+        encoding="utf-8",
+    )
+    (cb_dir / "REPLCPY.cpy").write_text(
+        "       01  :PREFIX:-CODE PIC X(02).\n",
+        encoding="utf-8",
+    )
+    prog_file = tmp_path / "SEMPROG.cbl"
+    prog_file.write_text(
+        "\n".join([
+            "       IDENTIFICATION DIVISION.",                  # 1
+            "       PROGRAM-ID. SEMPROG.",                     # 2
+            "       DATA DIVISION.",                           # 3
+            "       WORKING-STORAGE SECTION.",                 # 4
+            "       01  PRE-COPY-VAR PIC X VALUE 'A'.",        # 5
+            "           COPY OUTERCPY.",                       # 6 (expands 1 + 1 + 1 = 3 lines -> +2 shift)
+            "           COPY REPLCPY REPLACING ==:PREFIX:== BY ==WS==.",  # 7
+            "       01  POST-COPY-VAR PIC X VALUE 'B'.",       # 8
+            "       PROCEDURE DIVISION.",                      # 9
+            "       0100-START.",                              # 10
+            "           PERFORM 0200-FIRST THRU 0400-LAST.",   # 11
+            "           CALL INNER-VAL.",                      # 12 (dynamic call -> NOT static Program)
+            "           CALL 'REALPGM'.",                      # 13 (static call)
+            "           STOP RUN.",                            # 14
+            "       0200-FIRST.",                              # 15
+            "           MOVE 'X' TO PRE-COPY-VAR.",            # 16
+            "       0300-MIDDLE.",                             # 17 (intervening fall-through paragraph!)
+            "           MOVE 'Y' TO POST-COPY-VAR.",           # 18
+            "       0400-LAST.",                               # 19
+            "           EXIT.",                                # 20
+        ]) + "\n",
+        encoding="utf-8",
+    )
+
+    from app.ingestion.graph_ingestor import ingest_parsed_program
+
+    parsed = parse_cobol_program(prog_file, cb_dir, get_settings())
+    assert parsed["status"] == "ok"
+
+    vars_by_name = {v["name"]: v for v in parsed["variables"]}
+    assert vars_by_name["PRE-COPY-VAR"]["startLine"] == 5
+    assert vars_by_name["INNER-VAL"]["sourceFile"] == "INNERCPY.cpy"
+    assert vars_by_name["INNER-VAL"]["startLine"] == 1
+    assert vars_by_name["OUTER-FLAG"]["sourceFile"] == "OUTERCPY.cpy"
+    assert vars_by_name["OUTER-FLAG"]["startLine"] == 3
+    assert vars_by_name["POST-COPY-VAR"]["startLine"] == 8
+    # COPY REPLACING altered text: must not report a guessed wrong line
+    assert vars_by_name["WS-CODE"]["provenanceStatus"] == "unavailable"
+    assert vars_by_name["WS-CODE"]["startLine"] is None
+
+    # Ingest SEMPROG and verify Neo4j semantics
+    ing = ingest_parsed_program(db_manager, parsed, explicit_system="TEST-SEM")
+    assert ing["status"] == "ok"
+
+    # Dynamic call creates DynamicCallTarget + DYNAMIC_CALLS (NOT a static Program node!)
+    fake_prog = db_manager.run_read("MATCH (p:Program {programId: 'INNER-VAL'}) RETURN p")
+    assert fake_prog == []
+    dyn = db_manager.run_read(
+        """
+        MATCH (p:Program {programId: 'SEMPROG'})-[r:DYNAMIC_CALLS]->(d:DynamicCallTarget {name: 'INNER-VAL'})
+        OPTIONAL MATCH (d)-[:USES]->(v:Variable {name: 'INNER-VAL'})
+        RETURN r.startLine AS line, r.resolutionStatus AS status, v.name AS varName
+        """
+    )
+    assert len(dyn) == 1
+    assert dyn[0]["line"] == 12
+    assert dyn[0]["status"] == "dynamic_unresolved"
+    assert dyn[0]["varName"] == "INNER-VAL"
+
+    # PERFORM 0200-FIRST THRU 0400-LAST includes intervening 0300-MIDDLE!
+    perfs = db_manager.run_read(
+        """
+        MATCH (a:Paragraph {programId: 'SEMPROG', name: '0100-START'})-[r:PERFORMS]->(b:Paragraph)
+        RETURN b.name AS tgt, r.performKind AS kind, r.isRangeEndpoint AS endpoint, r.startLine AS line
+        ORDER BY tgt
+        """
+    )
+    by_tgt = {r["tgt"]: r for r in perfs}
+    assert set(by_tgt.keys()) == {"0200-FIRST", "0300-MIDDLE", "0400-LAST"}
+    assert by_tgt["0300-MIDDLE"]["kind"] == "thru_range"
+    assert by_tgt["0300-MIDDLE"]["endpoint"] is False
+    assert by_tgt["0200-FIRST"]["line"] == 11
+
+    # Clean up SEMPROG test data from live Neo4j
+    with db_manager.write_session() as s:
+        s.run("MATCH (n {programId: 'SEMPROG'}) DETACH DELETE n")
+        s.run("MATCH (s:System {id: 'sys:TEST-SEM'}) DETACH DELETE s")
+        s.run("MATCH (p:Program {id: 'prog:REALPGM'}) DETACH DELETE p")

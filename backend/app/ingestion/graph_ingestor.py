@@ -61,8 +61,15 @@ def ingest_parsed_program(
     system_id = f"sys:{system_name}"
     enterprise_id = "enterprise:default"
     source_file = str(parsed.get("relativePath") or parsed["file"])
+    base_source_name = Path(str(parsed["file"])).name
     unsupported = parsed.get("unsupportedConstructs") or []
     validation_status = "partial_with_exec_blocks" if unsupported else "validated"
+
+    def _orig_file(item: Dict[str, Any]) -> str:
+        item_src = item.get("sourceFile")
+        if item_src and str(item_src) != base_source_name:
+            return str(item_src)
+        return source_file
 
     file_lookup: Dict[str, Dict[str, Any]] = {}
     for f in parsed.get("files") or []:
@@ -82,8 +89,12 @@ def ingest_parsed_program(
         {
             "id": f"sec:{program_id}:{str(s['name']).upper()}",
             "name": str(s["name"]).upper(),
+            "sourceFile": _orig_file(s),
             "startLine": s.get("startLine"),
             "endLine": s.get("endLine"),
+            "expandedStartLine": s.get("expandedStartLine"),
+            "expandedEndLine": s.get("expandedEndLine"),
+            "provenanceStatus": s.get("provenanceStatus") or ("exact" if s.get("startLine") else "unavailable"),
             "snippet": s.get("snippet"),
         }
         for s in (parsed.get("sections") or [])
@@ -99,8 +110,12 @@ def ingest_parsed_program(
                 "name": p_name,
                 "sectionName": sec_name,
                 "parentSecId": f"sec:{program_id}:{sec_name.upper()}" if sec_name else None,
+                "sourceFile": _orig_file(p),
                 "startLine": p.get("startLine"),
                 "endLine": p.get("endLine"),
+                "expandedStartLine": p.get("expandedStartLine"),
+                "expandedEndLine": p.get("expandedEndLine"),
+                "provenanceStatus": p.get("provenanceStatus") or ("exact" if p.get("startLine") else "unavailable"),
                 "snippet": p.get("snippet"),
             }
         )
@@ -121,8 +136,12 @@ def ingest_parsed_program(
                 "picture": var.get("picture"),
                 "redefines": var.get("redefines"),
                 "parentName": var.get("parentName"),
+                "sourceFile": _orig_file(var),
                 "startLine": var.get("startLine"),
                 "endLine": var.get("endLine"),
+                "expandedStartLine": var.get("expandedStartLine"),
+                "expandedEndLine": var.get("expandedEndLine"),
+                "provenanceStatus": var.get("provenanceStatus") or ("exact" if var.get("startLine") else "unavailable"),
             }
         )
 
@@ -151,8 +170,12 @@ def ingest_parsed_program(
                 {
                     "ownerId": owner_id,
                     "varId": v_id,
+                    "sourceFile": _orig_file(usage),
                     "startLine": usage.get("startLine"),
                     "endLine": usage.get("endLine"),
+                    "expandedStartLine": usage.get("expandedStartLine"),
+                    "expandedEndLine": usage.get("expandedEndLine"),
+                    "provenanceStatus": usage.get("provenanceStatus") or ("exact" if usage.get("startLine") else "unavailable"),
                 }
             )
 
@@ -174,8 +197,12 @@ def ingest_parsed_program(
             "logical": logical,
             "paraName": para_name,
             "paraId": f"para:{program_id}:{para_name.upper()}" if para_name else None,
+            "sourceFile": _orig_file(op),
             "startLine": op.get("startLine"),
             "endLine": op.get("endLine"),
+            "expandedStartLine": op.get("expandedStartLine"),
+            "expandedEndLine": op.get("expandedEndLine"),
+            "provenanceStatus": op.get("provenanceStatus") or ("exact" if op.get("startLine") else "unavailable"),
             "evidence": f"{op['operation']} {logical} in {para_name or sec_name or program_id}",
         }
         if op["operation"] == "READS":
@@ -189,6 +216,12 @@ def ingest_parsed_program(
         if not src_para:
             continue
         target_name = str(perf["target"]).upper()
+        perf_kind = perf.get("performKind") or "single"
+        ev = (
+            f"PERFORM {perf.get('rangeStart')} THRU {perf.get('rangeEnd')} -> {target_name}"
+            if perf_kind == "thru_range" and perf.get("rangeStart") and perf.get("rangeEnd")
+            else f"PERFORM {target_name}"
+        )
         perform_rows.append(
             {
                 "srcId": f"para:{program_id}:{src_para.upper()}",
@@ -197,29 +230,66 @@ def ingest_parsed_program(
                     if perf.get("targetType") == "SECTION"
                     else f"para:{program_id}:{target_name}"
                 ),
+                "dstName": target_name,
+                "performKind": perf_kind,
+                "rangeStart": perf.get("rangeStart"),
+                "rangeEnd": perf.get("rangeEnd"),
+                "isRangeEndpoint": bool(perf.get("isRangeEndpoint", True)),
+                "resolutionStatus": perf.get("resolutionStatus") or "resolved",
+                "sourceFile": _orig_file(perf),
                 "startLine": perf.get("startLine"),
                 "endLine": perf.get("endLine"),
-                "evidence": f"PERFORM {target_name}",
+                "expandedStartLine": perf.get("expandedStartLine"),
+                "expandedEndLine": perf.get("expandedEndLine"),
+                "provenanceStatus": perf.get("provenanceStatus") or ("exact" if perf.get("startLine") else "unavailable"),
+                "evidence": ev,
             }
         )
 
-    call_rows = []
+    static_call_rows = []
+    dynamic_call_rows = []
     for call in parsed.get("calls") or []:
-        target_prog = str(call["targetProgram"]).upper()
         para_name = call.get("paragraph")
         sec_name = call.get("section")
-        call_rows.append(
-            {
-                "dstId": f"prog:{target_prog}",
-                "dstName": target_prog,
-                "paraName": para_name,
-                "paraId": f"para:{program_id}:{para_name.upper()}" if para_name else None,
-                "secName": sec_name,
-                "startLine": call.get("startLine"),
-                "endLine": call.get("endLine"),
-                "evidence": f"CALL '{target_prog}' from {para_name or sec_name or program_id}",
-            }
-        )
+        if call.get("callKind") == "dynamic" or not call.get("targetProgram"):
+            expr = str(call.get("targetExpression") or "UNKNOWN-EXPR").upper()
+            dynamic_call_rows.append(
+                {
+                    "dynId": f"dyn:{program_id}:{expr}",
+                    "targetExpr": expr,
+                    "varId": var_id_by_name.get(expr),
+                    "paraName": para_name,
+                    "paraId": f"para:{program_id}:{para_name.upper()}" if para_name else None,
+                    "secName": sec_name,
+                    "sourceFile": _orig_file(call),
+                    "startLine": call.get("startLine"),
+                    "endLine": call.get("endLine"),
+                    "expandedStartLine": call.get("expandedStartLine"),
+                    "expandedEndLine": call.get("expandedEndLine"),
+                    "provenanceStatus": call.get("provenanceStatus") or ("exact" if call.get("startLine") else "unavailable"),
+                    "resolutionStatus": call.get("resolutionStatus") or "dynamic_unresolved",
+                    "evidence": call.get("snippet") or f"CALL {expr} from {para_name or sec_name or program_id}",
+                }
+            )
+        else:
+            target_prog = str(call["targetProgram"]).upper()
+            static_call_rows.append(
+                {
+                    "dstId": f"prog:{target_prog}",
+                    "dstName": target_prog,
+                    "paraName": para_name,
+                    "paraId": f"para:{program_id}:{para_name.upper()}" if para_name else None,
+                    "secName": sec_name,
+                    "sourceFile": _orig_file(call),
+                    "startLine": call.get("startLine"),
+                    "endLine": call.get("endLine"),
+                    "expandedStartLine": call.get("expandedStartLine"),
+                    "expandedEndLine": call.get("expandedEndLine"),
+                    "provenanceStatus": call.get("provenanceStatus") or ("exact" if call.get("startLine") else "unavailable"),
+                    "resolutionStatus": call.get("resolutionStatus") or "static_literal",
+                    "evidence": f"CALL '{target_prog}' from {para_name or sec_name or program_id}",
+                }
+            )
 
     rule_rows = []
     for rule in parsed.get("businessRules") or []:
@@ -227,15 +297,19 @@ def ingest_parsed_program(
         para_name = rule.get("paragraph")
         rule_rows.append(
             {
-                "rid": _rule_node_id(program_id, rule.get("startLine"), cond),
+                "rid": _rule_node_id(program_id, rule.get("startLine") or rule.get("expandedStartLine"), cond),
                 "rname": f"{rule['kind']}: {cond}",
                 "kind": rule["kind"],
                 "condition": cond,
                 "paraName": para_name,
                 "paraId": f"para:{program_id}:{para_name.upper()}" if para_name else None,
                 "secName": rule.get("section"),
+                "sourceFile": _orig_file(rule),
                 "startLine": rule.get("startLine"),
                 "endLine": rule.get("endLine"),
+                "expandedStartLine": rule.get("expandedStartLine"),
+                "expandedEndLine": rule.get("expandedEndLine"),
+                "provenanceStatus": rule.get("provenanceStatus") or ("exact" if rule.get("startLine") else "unavailable"),
                 "snippet": rule.get("snippet"),
             }
         )
@@ -245,13 +319,61 @@ def ingest_parsed_program(
         raw_sql = u.get("rawText")
         if raw_sql and "SQL" in str(u.get("construct", "")).upper():
             for op in extract_sql_table_ops(str(raw_sql)):
+                tname = op["table"]
+                if op.get("explicitSchema"):
+                    tschema = op["schemaName"]
+                    tqname = op["qualifiedName"]
+                    tid = f"table:{tqname}"
+                    res_status = "schema_qualified"
+                    t_res_status = None
+                else:
+                    matches = db.run_read(
+                        """
+                        MATCH (t:Table)
+                        WHERE toUpper(t.name) = $tname
+                          AND coalesce(t.resolutionStatus, 'declared') <> 'ambiguous_multiple_schemas'
+                        RETURN t.id AS id, t.schemaName AS schemaName, t.qualifiedName AS qname
+                        """,
+                        {"tname": tname},
+                    )
+                    if len(matches) == 1:
+                        tid = matches[0]["id"]
+                        tschema = matches[0].get("schemaName") or "DEFAULT"
+                        tqname = matches[0].get("qname") or f"{tschema}.{tname}"
+                        res_status = "resolved_unique_unqualified"
+                        t_res_status = None
+                    elif len(matches) > 1:
+                        schemas_list = sorted({str(m.get("schemaName") or "DEFAULT") for m in matches})
+                        tschema = "AMBIGUOUS"
+                        tqname = f"AMBIGUOUS.{tname}"
+                        tid = f"table:{tqname}"
+                        res_status = "ambiguous_unqualified_sql"
+                        t_res_status = "ambiguous_multiple_schemas"
+                        u.setdefault(
+                            "sqlAmbiguity",
+                            f"Unqualified table '{tname}' matches multiple schemas {schemas_list}; not linked to either schema.",
+                        )
+                    else:
+                        tschema = "DEFAULT"
+                        tqname = f"DEFAULT.{tname}"
+                        tid = f"table:{tqname}"
+                        res_status = "unqualified_unresolved"
+                        t_res_status = "unqualified_placeholder"
+
                 exec_sql_table_ops.append(
                     {
-                        "tid": f"table:{op['table']}",
-                        "tname": op["table"],
+                        "tid": tid,
+                        "tname": tname,
+                        "tschema": tschema,
+                        "tqname": tqname,
+                        "tResStatus": t_res_status,
+                        "resStatus": res_status,
                         "operation": op["operation"],
+                        "sourceFile": _orig_file(u),
                         "startLine": u.get("startLine"),
-                        "evidence": f"EXEC SQL {op['operation']} {op['table']} in {source_file}",
+                        "expandedStartLine": u.get("expandedStartLine"),
+                        "provenanceStatus": u.get("provenanceStatus") or ("exact" if u.get("startLine") else "unavailable"),
+                        "evidence": f"EXEC SQL {op['operation']} {tqname if op.get('explicitSchema') else tname} in {source_file}",
                     }
                 )
 
@@ -273,6 +395,7 @@ def ingest_parsed_program(
                 prog_id=prog_node_id,
             )
             tx.run("MATCH (r:BusinessRule {programId: $program_id}) DETACH DELETE r", program_id=program_id)
+            tx.run("MATCH (d:DynamicCallTarget {programId: $program_id}) DETACH DELETE d", program_id=program_id)
 
             tx.run(
                 """
@@ -282,13 +405,15 @@ def ingest_parsed_program(
                 SET s.name = $sys_name, s.nodeType = 'System'
                 MERGE (e)-[:HAS_SYSTEM]->(s)
                 MERGE (p:Program {id: $prog_id})
-                SET p.name = $program_id,
+                    SET p.name = $program_id,
                     p.programId = $program_id,
                     p.systemId = $sys_id,
                     p.systemName = $sys_name,
                     p.sourceFile = $source_file,
                     p.author = $author,
                     p.lineCount = $line_count,
+                    p.expandedLineCount = $expanded_line_count,
+                    p.provenanceStatus = 'exact',
                     p.sha256 = $sha256,
                     p.extractionMethod = $extraction_method,
                     p.validationStatus = $validation_status,
@@ -309,6 +434,7 @@ def ingest_parsed_program(
                 source_file=source_file,
                 author=parsed.get("author"),
                 line_count=parsed.get("lineCount"),
+                expanded_line_count=parsed.get("expandedLineCount"),
                 sha256=parsed.get("sha256"),
                 extraction_method=EXTRACTION_METHOD,
                 validation_status=validation_status,
@@ -327,20 +453,24 @@ def ingest_parsed_program(
                     MERGE (sec:Section {id: row.id})
                     SET sec.name = row.name,
                         sec.programId = $program_id,
-                        sec.sourceFile = $source_file,
+                        sec.sourceFile = row.sourceFile,
                         sec.startLine = row.startLine,
                         sec.endLine = row.endLine,
+                        sec.expandedStartLine = row.expandedStartLine,
+                        sec.expandedEndLine = row.expandedEndLine,
+                        sec.provenanceStatus = row.provenanceStatus,
                         sec.snippet = row.snippet,
                         sec.cobolKind = 'COBOL_SECTION',
                         sec.extractionMethod = $method,
                         sec.nodeType = 'Section'
                     MERGE (p)-[r:DEFINES]->(sec)
-                    SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                        r.endLine = row.endLine, r.extractionMethod = $method
+                    SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                        r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                        r.expandedEndLine = row.expandedEndLine, r.provenanceStatus = row.provenanceStatus,
+                        r.extractionMethod = $method
                     """,
                     prog_id=prog_node_id,
                     program_id=program_id,
-                    source_file=source_file,
                     method=EXTRACTION_METHOD,
                     rows=sec_rows,
                 )
@@ -353,16 +483,18 @@ def ingest_parsed_program(
                     SET para.name = row.name,
                         para.programId = $program_id,
                         para.sectionName = row.sectionName,
-                        para.sourceFile = $source_file,
+                        para.sourceFile = row.sourceFile,
                         para.startLine = row.startLine,
                         para.endLine = row.endLine,
+                        para.expandedStartLine = row.expandedStartLine,
+                        para.expandedEndLine = row.expandedEndLine,
+                        para.provenanceStatus = row.provenanceStatus,
                         para.snippet = row.snippet,
                         para.cobolKind = 'COBOL_PARAGRAPH',
                         para.extractionMethod = $method,
                         para.nodeType = 'Paragraph'
                     """,
                     program_id=program_id,
-                    source_file=source_file,
                     method=EXTRACTION_METHOD,
                     rows=para_rows,
                 )
@@ -372,12 +504,13 @@ def ingest_parsed_program(
                     tx.run(
                         """
                         UNWIND $rows AS row
-                        MATCH (sec:Section {id: row.parentSecId}), (para:Paragraph {id: row.id})
+                        MATCH (sec:Section {id: row.parentSecId})
+                        MATCH (para:Paragraph {id: row.id})
                         MERGE (sec)-[r:DEFINES]->(para)
-                        SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                            r.endLine = row.endLine, r.extractionMethod = $method
+                        SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                            r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                            r.provenanceStatus = row.provenanceStatus, r.extractionMethod = $method
                         """,
-                        source_file=source_file,
                         method=EXTRACTION_METHOD,
                         rows=sec_paras,
                     )
@@ -388,11 +521,11 @@ def ingest_parsed_program(
                         UNWIND $rows AS row
                         MATCH (para:Paragraph {id: row.id})
                         MERGE (p)-[r:DEFINES]->(para)
-                        SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                            r.endLine = row.endLine, r.extractionMethod = $method
+                        SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                            r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                            r.provenanceStatus = row.provenanceStatus, r.extractionMethod = $method
                         """,
                         prog_id=prog_node_id,
-                        source_file=source_file,
                         method=EXTRACTION_METHOD,
                         rows=root_paras,
                     )
@@ -410,18 +543,21 @@ def ingest_parsed_program(
                         v.picture = row.picture,
                         v.redefines = row.redefines,
                         v.parentName = row.parentName,
-                        v.sourceFile = $source_file,
+                        v.sourceFile = row.sourceFile,
                         v.startLine = row.startLine,
                         v.endLine = row.endLine,
+                        v.expandedStartLine = row.expandedStartLine,
+                        v.expandedEndLine = row.expandedEndLine,
+                        v.provenanceStatus = row.provenanceStatus,
                         v.extractionMethod = $method,
                         v.nodeType = 'Variable'
                     MERGE (p)-[r:DEFINES]->(v)
-                    SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                        r.endLine = row.endLine, r.extractionMethod = $method
+                    SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                        r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                        r.provenanceStatus = row.provenanceStatus, r.extractionMethod = $method
                     """,
                     prog_id=prog_node_id,
                     program_id=program_id,
-                    source_file=source_file,
                     method=EXTRACTION_METHOD,
                     rows=var_rows,
                 )
@@ -430,7 +566,8 @@ def ingest_parsed_program(
                 tx.run(
                     """
                     UNWIND $rows AS row
-                    MATCH (c:Variable {id: row.cid}), (parent:Variable {id: row.pid})
+                    MATCH (c:Variable {id: row.cid})
+                    MATCH (parent:Variable {id: row.pid})
                     MERGE (c)-[:CHILD_OF]->(parent)
                     """,
                     rows=child_of_rows,
@@ -440,12 +577,13 @@ def ingest_parsed_program(
                 tx.run(
                     """
                     UNWIND $rows AS row
-                    MATCH (owner {id: row.ownerId}), (v:Variable {id: row.varId})
+                    MATCH (owner {id: row.ownerId})
+                    MATCH (v:Variable {id: row.varId})
                     MERGE (owner)-[r:USES]->(v)
-                    SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                        r.endLine = row.endLine, r.extractionMethod = $method
+                    SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                        r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                        r.provenanceStatus = row.provenanceStatus, r.extractionMethod = $method
                     """,
-                    source_file=source_file,
                     method=EXTRACTION_METHOD,
                     rows=usage_rows,
                 )
@@ -472,12 +610,12 @@ def ingest_parsed_program(
                         MERGE (f:File {{id: row.fid}})
                         ON CREATE SET f.name = row.fname, f.entityKind = 'FILE_OR_TABLE', f.nodeType = 'File'
                         MERGE (p)-[r:{rel_type} {{logicalFile: row.logical}}]->(f)
-                        SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                            r.endLine = row.endLine, r.viaParagraph = row.paraName,
+                        SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                            r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                            r.provenanceStatus = row.provenanceStatus, r.viaParagraph = row.paraName,
                             r.evidence = row.evidence, r.extractionMethod = $method
                         """,
                         prog_id=prog_node_id,
-                        source_file=source_file,
                         method=EXTRACTION_METHOD,
                         rows=op_rows,
                     )
@@ -486,13 +624,14 @@ def ingest_parsed_program(
                         tx.run(
                             f"""
                             UNWIND $rows AS row
-                            MATCH (para:Paragraph {{id: row.paraId}}), (f:File {{id: row.fid}})
+                            MATCH (para:Paragraph {{id: row.paraId}})
+                            MATCH (f:File {{id: row.fid}})
                             MERGE (para)-[r:{rel_type} {{logicalFile: row.logical}}]->(f)
-                            SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                                r.endLine = row.endLine, r.evidence = row.evidence,
+                            SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                                r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                                r.provenanceStatus = row.provenanceStatus, r.evidence = row.evidence,
                                 r.extractionMethod = $method
                             """,
-                            source_file=source_file,
                             method=EXTRACTION_METHOD,
                             rows=para_ops,
                         )
@@ -501,18 +640,21 @@ def ingest_parsed_program(
                 tx.run(
                     """
                     UNWIND $rows AS row
-                    MATCH (src:Paragraph {id: row.srcId}), (dst {id: row.dstId})
-                    MERGE (src)-[r:PERFORMS]->(dst)
-                    SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                        r.endLine = row.endLine, r.evidence = row.evidence,
-                        r.extractionMethod = $method
+                    MATCH (src:Paragraph {id: row.srcId})
+                    MATCH (dst {id: row.dstId})
+                    MERGE (src)-[r:PERFORMS {targetName: row.dstName, performLine: coalesce(row.startLine, row.expandedStartLine, -1)}]->(dst)
+                    SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                        r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                        r.provenanceStatus = row.provenanceStatus, r.performKind = row.performKind,
+                        r.rangeStart = row.rangeStart, r.rangeEnd = row.rangeEnd,
+                        r.isRangeEndpoint = row.isRangeEndpoint, r.resolutionStatus = row.resolutionStatus,
+                        r.evidence = row.evidence, r.extractionMethod = $method
                     """,
-                    source_file=source_file,
                     method=EXTRACTION_METHOD,
                     rows=perform_rows,
                 )
 
-            if call_rows:
+            if static_call_rows:
                 tx.run(
                     """
                     MATCH (src:Program {id: $prog_id})
@@ -523,29 +665,88 @@ def ingest_parsed_program(
                                   dst.validationStatus = 'referenced_external',
                                   dst.nodeType = 'Program'
                     MERGE (src)-[r:CALLS {viaParagraph: coalesce(row.paraName, '')}]->(dst)
-                    SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                        r.endLine = row.endLine, r.viaSection = row.secName,
-                        r.evidence = row.evidence, r.extractionMethod = $method
+                    SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                        r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                        r.provenanceStatus = row.provenanceStatus, r.resolutionStatus = row.resolutionStatus,
+                        r.viaSection = row.secName, r.evidence = row.evidence, r.extractionMethod = $method
                     """,
                     prog_id=prog_node_id,
-                    source_file=source_file,
                     method=EXTRACTION_METHOD,
-                    rows=call_rows,
+                    rows=static_call_rows,
                 )
-                para_calls = [r for r in call_rows if r["paraId"]]
+                para_calls = [r for r in static_call_rows if r["paraId"]]
                 if para_calls:
                     tx.run(
                         """
                         UNWIND $rows AS row
-                        MATCH (para:Paragraph {id: row.paraId}), (dst:Program {id: row.dstId})
+                        MATCH (para:Paragraph {id: row.paraId})
+                        MATCH (dst:Program {id: row.dstId})
                         MERGE (para)-[r:CALLS]->(dst)
-                        SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                            r.endLine = row.endLine, r.evidence = row.evidence,
-                            r.extractionMethod = $method
+                        SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                            r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                            r.provenanceStatus = row.provenanceStatus, r.resolutionStatus = row.resolutionStatus,
+                            r.evidence = row.evidence, r.extractionMethod = $method
                         """,
-                        source_file=source_file,
                         method=EXTRACTION_METHOD,
                         rows=para_calls,
+                    )
+
+            if dynamic_call_rows:
+                tx.run(
+                    """
+                    MATCH (src:Program {id: $prog_id})
+                    UNWIND $rows AS row
+                    MERGE (d:DynamicCallTarget {id: row.dynId})
+                    SET d.name = row.targetExpr,
+                        d.targetExpression = row.targetExpr,
+                        d.programId = $program_id,
+                        d.sourceFile = row.sourceFile,
+                        d.startLine = row.startLine,
+                        d.endLine = row.endLine,
+                        d.expandedStartLine = row.expandedStartLine,
+                        d.provenanceStatus = row.provenanceStatus,
+                        d.resolutionStatus = row.resolutionStatus,
+                        d.extractionMethod = $method,
+                        d.nodeType = 'DynamicCallTarget'
+                    MERGE (src)-[r:DYNAMIC_CALLS {viaParagraph: coalesce(row.paraName, '')}]->(d)
+                    SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                        r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                        r.provenanceStatus = row.provenanceStatus, r.resolutionStatus = row.resolutionStatus,
+                        r.targetExpression = row.targetExpr, r.evidence = row.evidence, r.extractionMethod = $method
+                    """,
+                    prog_id=prog_node_id,
+                    program_id=program_id,
+                    method=EXTRACTION_METHOD,
+                    rows=dynamic_call_rows,
+                )
+                dyn_para = [r for r in dynamic_call_rows if r["paraId"]]
+                if dyn_para:
+                    tx.run(
+                        """
+                        UNWIND $rows AS row
+                        MATCH (para:Paragraph {id: row.paraId})
+                        MATCH (d:DynamicCallTarget {id: row.dynId})
+                        MERGE (para)-[r:DYNAMIC_CALLS]->(d)
+                        SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                            r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                            r.provenanceStatus = row.provenanceStatus, r.resolutionStatus = row.resolutionStatus,
+                            r.targetExpression = row.targetExpr, r.evidence = row.evidence, r.extractionMethod = $method
+                        """,
+                        method=EXTRACTION_METHOD,
+                        rows=dyn_para,
+                    )
+                dyn_vars = [r for r in dynamic_call_rows if r["varId"]]
+                if dyn_vars:
+                    tx.run(
+                        """
+                        UNWIND $rows AS row
+                        MATCH (d:DynamicCallTarget {id: row.dynId})
+                        MATCH (v:Variable {id: row.varId})
+                        MERGE (d)-[r:USES]->(v)
+                        SET r.resolutionStatus = 'dynamic_dispatch_variable', r.extractionMethod = $method
+                        """,
+                        method=EXTRACTION_METHOD,
+                        rows=dyn_vars,
                     )
 
             if rule_rows:
@@ -560,20 +761,23 @@ def ingest_parsed_program(
                         br.programId = $program_id,
                         br.paragraphName = row.paraName,
                         br.sectionName = row.secName,
-                        br.sourceFile = $source_file,
+                        br.sourceFile = row.sourceFile,
                         br.startLine = row.startLine,
                         br.endLine = row.endLine,
+                        br.expandedStartLine = row.expandedStartLine,
+                        br.expandedEndLine = row.expandedEndLine,
+                        br.provenanceStatus = row.provenanceStatus,
                         br.snippet = row.snippet,
                         br.extractionMethod = $method,
                         br.nodeType = 'BusinessRule'
                     MERGE (p)-[r:APPLIES]->(br)
-                    SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                        r.endLine = row.endLine, r.viaParagraph = row.paraName,
+                    SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                        r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                        r.provenanceStatus = row.provenanceStatus, r.viaParagraph = row.paraName,
                         r.extractionMethod = $method
                     """,
                     prog_id=prog_node_id,
                     program_id=program_id,
-                    source_file=source_file,
                     method=EXTRACTION_METHOD,
                     rows=rule_rows,
                 )
@@ -582,12 +786,13 @@ def ingest_parsed_program(
                     tx.run(
                         """
                         UNWIND $rows AS row
-                        MATCH (para:Paragraph {id: row.paraId}), (br:BusinessRule {id: row.rid})
+                        MATCH (para:Paragraph {id: row.paraId})
+                        MATCH (br:BusinessRule {id: row.rid})
                         MERGE (para)-[r:APPLIES]->(br)
-                        SET r.sourceFile = $source_file, r.startLine = row.startLine,
-                            r.endLine = row.endLine, r.extractionMethod = $method
+                        SET r.sourceFile = row.sourceFile, r.startLine = row.startLine,
+                            r.endLine = row.endLine, r.expandedStartLine = row.expandedStartLine,
+                            r.provenanceStatus = row.provenanceStatus, r.extractionMethod = $method
                         """,
-                        source_file=source_file,
                         method=EXTRACTION_METHOD,
                         rows=para_rules,
                     )
@@ -600,16 +805,20 @@ def ingest_parsed_program(
                         MATCH (p:Program {{id: $prog_id}})
                         UNWIND $rows AS row
                         MERGE (t:Table {{id: row.tid}})
-                        ON CREATE SET t.name = row.tname, t.nodeType = 'Table'
+                        ON CREATE SET t.name = row.tname, t.schemaName = row.tschema,
+                                      t.qualifiedName = row.tqname, t.nodeType = 'Table',
+                                      t.resolutionStatus = row.tResStatus
                         MERGE (p)-[r:{rel_type}]->(t)
-                        SET r.sourceFile = $source_file,
+                        SET r.sourceFile = row.sourceFile,
                             r.startLine = row.startLine,
+                            r.expandedStartLine = row.expandedStartLine,
+                            r.provenanceStatus = row.provenanceStatus,
+                            r.resolutionStatus = row.resStatus,
                             r.evidence = row.evidence,
                             r.relationshipOrigin = 'cobol_exec_sql',
                             r.extractionMethod = $method
                         """,
                         prog_id=prog_node_id,
-                        source_file=source_file,
                         method=EXTRACTION_METHOD,
                         rows=sql_ops,
                     )
@@ -646,7 +855,8 @@ def ingest_parsed_program(
             "paragraphs": len(para_rows),
             "variables": len(var_rows),
             "files": len(file_node_rows),
-            "calls": len(call_rows),
+            "calls": len(static_call_rows),
+            "dynamicCalls": len(dynamic_call_rows),
             "performs": len(perform_rows),
             "fileOps": len(reads_rows) + len(writes_rows),
             "businessRules": len(rule_rows),

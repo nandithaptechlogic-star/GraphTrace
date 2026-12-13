@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Database, Moon, Sparkles, Sun, UploadCloud } from 'lucide-react';
 import { api } from './api/client';
 import { GraphCanvas, type GroupMode, type LayoutMode, type ThemeMode } from './components/GraphCanvas';
@@ -29,6 +29,7 @@ const DEFAULT_NODE_TYPES = [
   'Class',
   'Module',
   'Copybook',
+  'DynamicCallTarget',
   'File',
   'Table',
   'Column',
@@ -46,6 +47,7 @@ const DEFAULT_REL_TYPES = [
   'DEFINES',
   'CHILD_OF',
   'CALLS',
+  'DYNAMIC_CALLS',
   'PERFORMS',
   'READS',
   'WRITES',
@@ -113,6 +115,11 @@ export default function App() {
   const [aiResponse, setAiResponse] = useState<AIQueryResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
+  const overviewReqRef = useRef(0);
+  const detailsReqRef = useRef(0);
+  const impactReqRef = useRef(0);
+  const aiReqRef = useRef(0);
+
   const refreshMetadata = useCallback(async () => {
     try {
       const [h, s, progs] = await Promise.all([
@@ -137,21 +144,26 @@ export default function App() {
 
   const loadOverview = useCallback(
     async (targetLevel: AbstractionLevel, prog: string, offset = 0) => {
+      const reqId = ++overviewReqRef.current;
       setGraphLoading(true);
       setGraphError(null);
       setImpactData(null);
       try {
         const limit = targetLevel === 'variable' ? 80 : 140;
         const res = await api.overview(targetLevel, limit, prog || undefined, offset);
+        if (reqId !== overviewReqRef.current) return;
         setRawNodes(res.nodes);
         setRawEdges(res.edges);
         setTruncated(Boolean(res.truncated));
         setPageOffset(res.offset ?? offset);
         setHasMore(Boolean(res.hasMore));
       } catch (err) {
+        if (reqId !== overviewReqRef.current) return;
         setGraphError(err instanceof Error ? err.message : 'Failed to load graph');
       } finally {
-        setGraphLoading(false);
+        if (reqId === overviewReqRef.current) {
+          setGraphLoading(false);
+        }
       }
     },
     [],
@@ -166,15 +178,20 @@ export default function App() {
   }, [level, programFilter, loadOverview]);
 
   const handleSelectNode = useCallback(async (nodeId: string) => {
+    const reqId = ++detailsReqRef.current;
     setSelectedId(nodeId);
     setDetailsLoading(true);
     try {
       const det = await api.nodeDetails(nodeId);
+      if (reqId !== detailsReqRef.current) return;
       setDetails(det);
     } catch (err) {
+      if (reqId !== detailsReqRef.current) return;
       setGraphError(err instanceof Error ? err.message : 'Failed to load node details');
     } finally {
-      setDetailsLoading(false);
+      if (reqId === detailsReqRef.current) {
+        setDetailsLoading(false);
+      }
     }
   }, []);
 
@@ -228,45 +245,65 @@ export default function App() {
   };
 
   const handleRunImpact = async (nodeId: string) => {
+    const reqId = ++impactReqRef.current;
     setImpactLoading(true);
     setGraphError(null);
     setAiResponse(null);
     try {
       const res = await api.impact(nodeId, impactDirection, impactDepth);
+      if (reqId !== impactReqRef.current) return;
       setImpactData(res);
       setRawNodes(res.subgraph.nodes);
       setRawEdges(res.subgraph.edges);
-      setTruncated(Boolean(res.subgraph.truncated));
+      setTruncated(Boolean(res.truncated || res.subgraph.truncated));
+      setHasMore(false);
       setSelectedId(nodeId);
+      if (details?.node.id !== nodeId) {
+        void handleSelectNode(nodeId);
+      }
     } catch (err) {
+      if (reqId !== impactReqRef.current) return;
       setGraphError(err instanceof Error ? err.message : 'Impact analysis failed');
     } finally {
-      setImpactLoading(false);
+      if (reqId === impactReqRef.current) {
+        setImpactLoading(false);
+      }
     }
   };
 
   const handleAskAi = async () => {
     if (!aiQuestion.trim()) return;
+    const reqId = ++aiReqRef.current;
     setAiLoading(true);
     setInspectorTab('ai');
     setGraphError(null);
     setImpactData(null);
     setSelectedId(null);
+    setDetails(null);
     try {
       const res = await api.askAI(aiQuestion.trim());
+      if (reqId !== aiReqRef.current) return;
       setAiResponse(res);
       if (res.resolvedEntities.length > 0) {
-        setSelectedId(res.resolvedEntities[0].id);
+        const primaryId = res.resolvedEntities[0].id;
+        void handleSelectNode(primaryId);
+      } else {
+        setSelectedId(null);
+        setDetails(null);
       }
       if (res.subgraph.nodes.length > 0) {
         setRawNodes(res.subgraph.nodes);
         setRawEdges(res.subgraph.edges);
         setTruncated(Boolean(res.subgraph.truncated));
+        setHasMore(false);
       }
     } catch (err) {
+      if (reqId !== aiReqRef.current) return;
       setGraphError(err instanceof Error ? err.message : 'AI query failed');
     } finally {
-      setAiLoading(false);
+      if (reqId === aiReqRef.current) {
+        setAiLoading(false);
+      }
     }
   };
 
@@ -452,6 +489,12 @@ export default function App() {
             }}
             onExpandNode={(id) => void handleExpandNode(id)}
             onResetView={() => {
+              detailsReqRef.current += 1;
+              impactReqRef.current += 1;
+              aiReqRef.current += 1;
+              setImpactLoading(false);
+              setAiLoading(false);
+              setDetailsLoading(false);
               setImpactData(null);
               setAiResponse(null);
               setSelectedId(null);

@@ -16,6 +16,8 @@ from app.db.schema import ensure_schema
 from app.ingestion.graph_ingestor import ingest_directory
 from app.ingestion.parser_service import ALLOWED_UPLOAD_EXTENSIONS
 from app.ingestion.project_ingestor import (
+    MAX_ARCHIVE_BYTES,
+    STREAM_CHUNK_BYTES,
     ProjectIngestionError,
     discover_and_ingest_project,
     ingest_github_repo,
@@ -161,15 +163,30 @@ async def ingest_project_zip(
     fname = Path(file.filename or "project.zip").name
     if Path(fname).suffix.lower() != ".zip":
         raise HTTPException(status_code=400, detail="Upload a .zip archive file.")
-    raw = await file.read()
+
     try:
-        return ingest_zip_archive(
-            db=db,
-            zip_bytes=raw,
-            archive_name=fname,
-            settings=settings,
-            explicit_system=system_name,
-        )
+        with tempfile.TemporaryDirectory(prefix="cognivex_zip_upload_") as tmpdir:
+            zip_path = Path(tmpdir) / fname
+            total_read = 0
+            with open(zip_path, "wb") as out:
+                while True:
+                    chunk = await file.read(STREAM_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    total_read += len(chunk)
+                    if total_read > MAX_ARCHIVE_BYTES:
+                        raise ProjectIngestionError(
+                            f"ZIP archive exceeds {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB limit."
+                        )
+                    out.write(chunk)
+
+            return ingest_zip_archive(
+                db=db,
+                zip_source=zip_path,
+                archive_name=fname,
+                settings=settings,
+                explicit_system=system_name,
+            )
     except ProjectIngestionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

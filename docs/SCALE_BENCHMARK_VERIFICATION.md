@@ -50,3 +50,21 @@ Verified directly in live Chromium (`1440x900`, subagent `1b588851-448b-4f4b-973
 - **Neo4j Ingestion Planner Warning:** `graph_ingestor.py` emits Neo4j `03N90` Cartesian-product informational warnings on `UNWIND $rows AS row MATCH (para:Paragraph {id: row.paraId}), (f:File {id: row.fid})` because `para` and `f` are independent `MATCH` clauses prior to `MERGE` (mitigated in practice by uniqueness constraints on `.id`).
 - **Hub Expansion Beyond `limit=50`:** Frontend `Expand Selected` fetches `offset=0, limit=50` without surfacing an incremental `"Load next 50 neighbors"` control when `expand.hasMore === true`.
 - **Single-Page Compound Grouping:** `Group by System` / `Group by Program` groups only the currently loaded subgraph slice rather than server-computed cluster summaries across pages.
+
+---
+
+## Post-Remediation Non-Regression Verification
+
+After applying all security, COBOL provenance, SQL schema, AI pipeline, and UI fixes, the scale benchmarks were re-run against live Neo4j 5.26.0 + restarted FastAPI on `127.0.0.1:8000` (distinct query `limit` parameters per tier used to measure true uncached Cold latency alongside Warm repeat latency, using synthetic COBOL nodes plus the 217-node banking baseline):
+
+| Tier | Exact Nodes | Exact Rels | Delta Ingest (ms) | Overview Cold (ms) | Overview Warm (ms) | Payload (bytes) | Truncated | Search Latency (ms) | Impact Latency (ms) |
+|---|---|---|---|---|---|---|---|---|---|
+| **500** | 501 | 959 | 85.0 | 44.4 | 10.4 | 26,804 | `false` | 21.1 | 239.7 |
+| **1,000** | 1,000 | 1,850 | 79.6 | 51.8 | 19.7 | 38,661 | `false` | 15.4 | 156.9 |
+| **5,000** | 5,000 | 9,050 | 432.0 | 36.4 | 24.1 | 46,626 | `true` | 40.2 | 222.1 |
+| **10,000** | 10,000 | 18,050 | 446.9 | 67.6 | 10.6 | 47,694 | `true` | 34.4 | 239.0 |
+
+### Verification Conclusion
+- **No Performance Regression (`PASS`):** At `10,000` nodes (`18,050` relationships), uncached Cold `overview` completed in **67.6 ms** (Warm **10.6 ms**) with response payload bounded cleanly to **47,694 bytes** (`truncated: true`), search in **34.4 ms**, and impact traversal in **239.0 ms**.
+- **Clean Baseline Restored:** Synthetic nodes were purged after benchmarking and the 6 bundled banking COBOL + SQL DDL samples (`217` nodes, `452` relationships) were restored cleanly (`6/6` files succeeded).
+- **Remaining Honest Limitation:** Compound parent grouping (`Group by System` / `Group by Program`) still operates client-side on the currently fetched paginated slice (`140` or `80` nodes per page) rather than multi-page server-side cluster aggregation.

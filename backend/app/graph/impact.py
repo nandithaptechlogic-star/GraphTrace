@@ -10,7 +10,7 @@ from app.db.neo4j_client import Neo4jManager
 from app.graph.queries import _serialize_node
 
 IMPACT_REL_TYPES = [
-    "CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES",
+    "CALLS", "DYNAMIC_CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES",
     "DEFINES", "CHILD_OF", "INCLUDES", "REFERENCES", "HAS_COLUMN", "IMPORTS",
 ]
 ONE_HOP_EDGE_LIMIT = 500

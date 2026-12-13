@@ -4,12 +4,18 @@ import cytoscape, { type Core, type ElementDefinition } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import { Download, Expand, Maximize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { GraphEdge, GraphNode } from '../types/graph';
+import {
+  buildGraphSvgString,
+  DARK_PALETTE,
+  LIGHT_PALETTE,
+  type ThemeMode,
+} from '../utils/exportSvg';
 
 cytoscape.use(dagre);
 
 export type LayoutMode = 'dagre' | 'cose' | 'concentric';
 export type GroupMode = 'none' | 'system' | 'program';
-export type ThemeMode = 'light' | 'dark';
+export type { ThemeMode };
 
 interface GraphCanvasProps {
   nodes: GraphNode[];
@@ -34,51 +40,6 @@ interface GraphCanvasProps {
   onResetView: () => void;
   truncated?: boolean;
 }
-
-interface NodeStyleCfg {
-  bg: string;
-  border: string;
-  shape: string;
-  text: string;
-}
-
-const LIGHT_PALETTE: Record<string, NodeStyleCfg> = {
-  Enterprise: { bg: '#111827', border: '#030712', shape: 'round-hexagon', text: '#ffffff' },
-  System: { bg: '#ede9e0', border: '#78716c', shape: 'round-rectangle', text: '#1c1917' },
-  Application: { bg: '#e0f2fe', border: '#0369a1', shape: 'round-rectangle', text: '#0c4a6e' },
-  Program: { bg: '#b91c1c', border: '#7f1d1d', shape: 'round-rectangle', text: '#ffffff' },
-  Section: { bg: '#1d4ed8', border: '#1e3a8a', shape: 'diamond', text: '#ffffff' },
-  Paragraph: { bg: '#0f766e', border: '#134e4a', shape: 'round-tag', text: '#ffffff' },
-  Function: { bg: '#0e7490', border: '#155e75', shape: 'round-tag', text: '#ffffff' },
-  Copybook: { bg: '#4338ca', border: '#312e81', shape: 'cut-rectangle', text: '#ffffff' },
-  File: { bg: '#b45309', border: '#78350f', shape: 'barrel', text: '#ffffff' },
-  Table: { bg: '#c2410c', border: '#7c2d12', shape: 'barrel', text: '#ffffff' },
-  Column: { bg: '#64748b', border: '#334155', shape: 'ellipse', text: '#ffffff' },
-  StoredProcedure: { bg: '#0369a1', border: '#0c4a6e', shape: 'round-rectangle', text: '#ffffff' },
-  View: { bg: '#0d9488', border: '#115e59', shape: 'round-diamond', text: '#ffffff' },
-  BusinessRule: { bg: '#6d28d9', border: '#4c1d95', shape: 'hexagon', text: '#ffffff' },
-  Rule: { bg: '#6d28d9', border: '#4c1d95', shape: 'hexagon', text: '#ffffff' },
-  Variable: { bg: '#475569', border: '#1e293b', shape: 'ellipse', text: '#ffffff' },
-};
-
-const DARK_PALETTE: Record<string, NodeStyleCfg> = {
-  Enterprise: { bg: '#f8fafc', border: '#cbd5e1', shape: 'round-hexagon', text: '#0f172a' },
-  System: { bg: '#334155', border: '#94a3b8', shape: 'round-rectangle', text: '#f8fafc' },
-  Application: { bg: '#0284c7', border: '#7dd3fc', shape: 'round-rectangle', text: '#ffffff' },
-  Program: { bg: '#ef4444', border: '#fca5a5', shape: 'round-rectangle', text: '#ffffff' },
-  Section: { bg: '#3b82f6', border: '#93c5fd', shape: 'diamond', text: '#ffffff' },
-  Paragraph: { bg: '#14b8a6', border: '#5eead4', shape: 'round-tag', text: '#042f2e' },
-  Function: { bg: '#06b6d4', border: '#67e8f9', shape: 'round-tag', text: '#083344' },
-  Copybook: { bg: '#6366f1', border: '#a5b4fc', shape: 'cut-rectangle', text: '#ffffff' },
-  File: { bg: '#f59e0b', border: '#fde68a', shape: 'barrel', text: '#1c1917' },
-  Table: { bg: '#fb923c', border: '#fed7aa', shape: 'barrel', text: '#1c1917' },
-  Column: { bg: '#64748b', border: '#cbd5e1', shape: 'ellipse', text: '#f8fafc' },
-  StoredProcedure: { bg: '#0ea5e9', border: '#bae6fd', shape: 'round-rectangle', text: '#082f49' },
-  View: { bg: '#2dd4bf', border: '#99f6e4', shape: 'round-diamond', text: '#042f2e' },
-  BusinessRule: { bg: '#8b5cf6', border: '#c4b5fd', shape: 'hexagon', text: '#ffffff' },
-  Rule: { bg: '#8b5cf6', border: '#c4b5fd', shape: 'hexagon', text: '#ffffff' },
-  Variable: { bg: '#475569', border: '#94a3b8', shape: 'ellipse', text: '#f8fafc' },
-};
 
 function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
   const isDark = theme === 'dark';
@@ -155,6 +116,15 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
         width: 2.2,
         'line-color': isDark ? '#60a5fa' : '#2563eb',
         'target-arrow-color': isDark ? '#60a5fa' : '#2563eb',
+      },
+    },
+    {
+      selector: 'edge[type = "DYNAMIC_CALLS"]',
+      style: {
+        width: 2.0,
+        'line-style': 'dotted',
+        'line-color': isDark ? '#f472b6' : '#be185d',
+        'target-arrow-color': isDark ? '#f472b6' : '#be185d',
       },
     },
     {
@@ -424,8 +394,10 @@ export function GraphCanvas({
   };
 
   const csvCell = (val: unknown): string => {
-    const str = val == null ? '' : String(val);
-    return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    const raw = val == null ? '' : String(val);
+    const safe =
+      /^[=+\-@\t\r]/.test(raw) && !/^-\d+(\.\d+)?$/.test(raw) ? `'${raw}` : raw;
+    return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
 
   const handleExportJson = () => {
@@ -505,79 +477,48 @@ export function GraphCanvas({
     const cyNodes = cy.nodes().filter((n) => !n.isParent());
     if (cyNodes.length === 0) return;
 
-    const positions = new Map<string, { x: number; y: number }>();
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    cyNodes.forEach((n) => {
+    const svgNodes = cyNodes.map((item) => {
+      const n = item as cytoscape.NodeSingular;
       const p = n.position();
-      positions.set(n.id(), p);
-      minX = Math.min(minX, p.x);
-      minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x);
-      maxY = Math.max(maxY, p.y);
+      return {
+        id: n.id(),
+        label: String(n.data('label') ?? n.id()),
+        nodeType: String(n.data('nodeType') ?? 'Program'),
+        x: p.x,
+        y: p.y,
+      };
     });
-
-    const pad = 90;
-    const width = Math.max(480, Math.round(maxX - minX + pad * 2));
-    const height = Math.max(320, Math.round(maxY - minY + pad * 2));
-    const shiftX = pad - minX;
-    const shiftY = pad - minY;
-    const bg = theme === 'dark' ? '#0b1120' : '#f8fafc';
-    const edgeColor = theme === 'dark' ? '#64748b' : '#475569';
-    const edgeText = theme === 'dark' ? '#cbd5e1' : '#334155';
-    const escXml = (s: string) =>
-      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-    const edgeEls: string[] = [];
-    cy.edges().forEach((e) => {
-      const sp = positions.get(e.source().id());
-      const tp = positions.get(e.target().id());
-      if (!sp || !tp) return;
-      const x1 = Math.round(sp.x + shiftX);
-      const y1 = Math.round(sp.y + shiftY);
-      const x2 = Math.round(tp.x + shiftX);
-      const y2 = Math.round(tp.y + shiftY);
-      const mx = Math.round((x1 + x2) / 2);
-      const my = Math.round((y1 + y2) / 2);
-      edgeEls.push(
-        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${edgeColor}" stroke-width="1.6" marker-end="url(#arrow)" />`,
-      );
-      edgeEls.push(
-        `<text x="${mx}" y="${my - 4}" fill="${edgeText}" font-size="9" font-family="sans-serif" text-anchor="middle">${escXml(String(e.data('label') ?? ''))}</text>`,
-      );
+    const svgGroups = cy
+      .nodes(':parent')
+      .map((item) => {
+        const g = item as cytoscape.NodeSingular;
+        const bb = g.boundingBox({ includeLabels: true });
+        return {
+          id: g.id(),
+          label: String(g.data('label') ?? g.id()),
+          x1: bb.x1,
+          y1: bb.y1,
+          x2: bb.x2,
+          y2: bb.y2,
+        };
+      });
+    const svgEdges = cy.edges().map((item) => {
+      const e = item as cytoscape.EdgeSingular;
+      return {
+        source: e.source().id(),
+        target: e.target().id(),
+        label: String(e.data('label') ?? ''),
+      };
     });
-
-    const nodeEls: string[] = [];
-    cyNodes.forEach((n) => {
-      const p = positions.get(n.id());
-      if (!p) return;
-      const cx = Math.round(p.x + shiftX);
-      const cyPos = Math.round(p.y + shiftY);
-      const nType = String(n.data('nodeType') ?? 'Program');
-      const style = activePalette[nType] ?? activePalette.Program;
-      const lbl = String(n.data('label') ?? n.id()).slice(0, 26);
-      const boxW = Math.max(88, Math.min(180, lbl.length * 7 + 20));
-      const boxH = 30;
-      nodeEls.push(
-        `<rect x="${cx - boxW / 2}" y="${cyPos - boxH / 2}" width="${boxW}" height="${boxH}" rx="6" fill="${style.bg}" stroke="${style.border}" stroke-width="1.8" />`,
-      );
-      nodeEls.push(
-        `<text x="${cx}" y="${cyPos + 4}" fill="${style.text}" font-size="10.5" font-weight="600" font-family="sans-serif" text-anchor="middle">${escXml(lbl)}</text>`,
-      );
+    const svg = buildGraphSvgString({
+      theme,
+      nodes: svgNodes,
+      edges: svgEdges,
+      groups: svgGroups,
     });
-
-    const svg = [
-      `<?xml version="1.0" encoding="UTF-8"?>`,
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-      `<defs><marker id="arrow" viewBox="0 0 10 10" refX="20" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${edgeColor}" /></marker></defs>`,
-      `<rect width="100%" height="100%" fill="${bg}" />`,
-      `<g>${edgeEls.join('')}</g>`,
-      `<g>${nodeEls.join('')}</g>`,
-      `</svg>`,
-    ].join('\n');
-    downloadBlob(svg, 'image/svg+xml;charset=utf-8', 'svg');
+    if (svg) {
+      downloadBlob(svg, 'image/svg+xml;charset=utf-8', 'svg');
+    }
   };
 
   const activeLegendTypes = ['Enterprise', 'System', 'Program', 'Section', 'Paragraph', 'File', 'Table', 'BusinessRule', 'Variable'];
