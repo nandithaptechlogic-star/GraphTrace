@@ -24,6 +24,7 @@ import type { GraphEdge, GraphNode, GroupClusterItem } from '../types/graph';
 import {
   buildGraphSvgString,
   DARK_PALETTE,
+  getEdgeColor,
   LIGHT_PALETTE,
   type ThemeMode,
 } from '../utils/exportSvg';
@@ -61,6 +62,7 @@ interface GraphCanvasProps {
   onSelectCluster?: (key: string) => void;
   onToggleClusterMap?: () => void;
   onSelectNode: (nodeId: string) => void;
+  onClearSelection?: () => void;
   onExpandNode: (nodeId: string) => void;
   onExpandMore?: () => void;
   onCollapseExpanded?: () => void;
@@ -115,14 +117,15 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
         'text-wrap': 'ellipsis',
         'text-max-width': '78px',
         'min-zoomed-font-size': 7,
-        'text-outline-color': isDark ? '#0b1019' : '#fafbfd',
-        'text-outline-width': 2,
-        width: 22,
-        height: 22,
+        'text-outline-color': isDark ? '#070a11' : '#fafbfd',
+        'text-outline-width': 2.2,
+        width: 20,
+        height: 20,
         'background-color': 'data(bg)',
         'border-color': 'data(border)',
-        'border-width': 1.5,
-        color: isDark ? '#cbd5e1' : '#1e293b',
+        'border-width': 1.25,
+        'border-opacity': 0.85,
+        color: isDark ? '#d8e1ee' : '#1e293b',
         shape: 'data(shape)' as unknown as cytoscape.Css.NodeShape,
         'transition-property': 'border-width, border-color, opacity',
         'transition-duration': 150,
@@ -131,75 +134,73 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
     {
       selector: 'node[nodeType = "Enterprise"], node[nodeType = "System"], node[nodeType = "Application"], node[nodeType = "Program"], node[nodeType = "Module"]',
       style: {
-        width: 26,
-        height: 26,
+        width: 24,
+        height: 24,
         'font-weight': 600,
         'font-size': '9px',
       },
     },
     {
+      selector: 'node[nodeType = "Function"], node[nodeType = "Paragraph"], node[nodeType = "Section"], node[nodeType = "Class"], node[nodeType = "Rule"], node[nodeType = "BusinessRule"]',
+      style: {
+        width: 15,
+        height: 15,
+        'font-size': '8px',
+      },
+    },
+    {
       selector: 'node[nodeType = "Variable"], node[nodeType = "Column"]',
       style: {
-        width: 16,
-        height: 16,
-        'font-size': '8px',
+        width: 12,
+        height: 12,
+        'font-size': '7.5px',
       },
     },
     {
       selector: 'edge',
       style: {
-        width: 1.15,
-        opacity: 0.42,
-        'line-color': isDark ? '#475569' : '#94a3b8',
-        'target-arrow-color': isDark ? '#64748b' : '#94a3b8',
+        width: 1.2,
+        opacity: 0.52,
+        'line-color': 'data(edgeColor)',
+        'target-arrow-color': 'data(edgeColor)',
         'target-arrow-shape': 'triangle',
         'curve-style': 'bezier',
         'arrow-scale': 0.65,
+        'transition-property': 'opacity, width',
+        'transition-duration': 150,
       },
     },
     {
       selector: 'edge[type = "READS"], edge[type = "WRITES"]',
       style: {
         'line-style': 'dashed',
-        'line-color': isDark ? '#f59e0b' : '#d97706',
-        'target-arrow-color': isDark ? '#f59e0b' : '#d97706',
-      },
-    },
-    {
-      selector: 'edge[type = "CALLS"], edge[type = "PERFORMS"]',
-      style: {
-        width: 1.75,
-        'line-color': isDark ? '#818cf8' : '#6366f1',
-        'target-arrow-color': isDark ? '#818cf8' : '#6366f1',
       },
     },
     {
       selector: 'edge[type = "DYNAMIC_CALLS"]',
       style: {
-        width: 1.7,
         'line-style': 'dotted',
-        'line-color': isDark ? '#f472b6' : '#db2777',
-        'target-arrow-color': isDark ? '#f472b6' : '#db2777',
-      },
-    },
-    {
-      selector: 'edge[type = "IMPORTS"], edge[type = "EXPOSES"], edge[type = "HAS_TRIGGER"]',
-      style: {
-        width: 1.65,
-        'line-color': isDark ? '#34d399' : '#10b981',
-        'target-arrow-color': isDark ? '#34d399' : '#10b981',
-      },
-    },
-    {
-      selector: 'edge[type = "APPLIES"]',
-      style: {
-        'line-color': isDark ? '#c084fc' : '#8b5cf6',
-        'target-arrow-color': isDark ? '#c084fc' : '#8b5cf6',
+        width: 1.6,
       },
     },
     {
       selector: 'node.dimmed, edge.dimmed',
-      style: { opacity: 0.2 },
+      style: { opacity: 0.16 },
+    },
+    {
+      selector: 'node.neighbor-node',
+      style: {
+        opacity: 1,
+        'border-width': 2.2,
+      },
+    },
+    {
+      selector: 'edge.neighbor-edge',
+      style: {
+        opacity: 0.96,
+        width: 2.1,
+        'z-index': 400,
+      },
     },
     {
       selector: 'node.upstream',
@@ -241,7 +242,7 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
         'font-size': '8.5px',
         'font-weight': 600,
         color: isDark ? '#e2e8f0' : '#0f172a',
-        'text-outline-color': isDark ? '#0b1019' : '#fafbfd',
+        'text-outline-color': isDark ? '#070a11' : '#fafbfd',
         'text-outline-width': 2,
         'line-color': isDark ? '#818cf8' : '#4f46e5',
         'target-arrow-color': isDark ? '#818cf8' : '#4f46e5',
@@ -255,10 +256,11 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
       style: {
         'border-color': isDark ? '#f8fafc' : '#0f172a',
         'border-width': 3,
-        'underlay-color': '#6366f1',
-        'underlay-opacity': 0.26,
-        'underlay-padding': 6,
+        'underlay-color': '#5b4dff',
+        'underlay-opacity': 0.34,
+        'underlay-padding': 7,
         opacity: 1,
+        'z-index': 600,
       },
     },
   ];
@@ -290,6 +292,7 @@ export function GraphCanvas({
   onSelectCluster,
   onToggleClusterMap,
   onSelectNode,
+  onClearSelection,
   onExpandNode,
   onExpandMore,
   onCollapseExpanded,
@@ -299,10 +302,12 @@ export function GraphCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
   const onSelectRef = useRef(onSelectNode);
+  const onClearRef = useRef(onClearSelection);
   const onExpandRef = useRef(onExpandNode);
   const edgesMapRef = useRef<Map<string, GraphEdge>>(new Map());
   const nodesMapRef = useRef<Map<string, GraphNode>>(new Map());
   onSelectRef.current = onSelectNode;
+  onClearRef.current = onClearSelection;
   onExpandRef.current = onExpandNode;
 
   const [zoomPercent, setZoomPercent] = useState(100);
@@ -444,6 +449,13 @@ export function GraphCanvas({
       minZoom: 0.04,
       maxZoom: 4.5,
       style: buildCytoscapeStyles(theme),
+    });
+
+    cy.on('tap', (evt) => {
+      if (evt.target === cy) {
+        setSelectedEdge(null);
+        onClearRef.current?.();
+      }
     });
 
     cy.on('tap', 'node', (evt) => {
@@ -625,6 +637,7 @@ export function GraphCanvas({
             source: e.source,
             target: e.target,
             type: e.type,
+            edgeColor: getEdgeColor(e.type, themeRef.current),
           },
           classes: classes.join(' '),
         };
@@ -650,15 +663,15 @@ export function GraphCanvas({
                 quality: 'default',
                 animate: false,
                 randomize: true,
-                nodeRepulsion: 18000,
-                idealEdgeLength: 145,
-                nodeSeparation: 115,
-                edgeElasticity: 0.35,
+                nodeRepulsion: 22000,
+                idealEdgeLength: 118,
+                nodeSeparation: 110,
+                edgeElasticity: 0.4,
                 numIter: 2500,
                 tile: true,
-                tilingPaddingVertical: 40,
-                tilingPaddingHorizontal: 60,
-                gravity: 0.18,
+                tilingPaddingVertical: 44,
+                tilingPaddingHorizontal: 64,
+                gravity: 0.22,
                 padding: 48,
               }
             : effectiveLayout === 'concentric'
@@ -666,11 +679,20 @@ export function GraphCanvas({
               : {
                   name: 'cose',
                   animate: false,
-                  nodeRepulsion: 16000,
-                  idealEdgeLength: 130,
-                  gravity: 1.1,
-                  nodeOverlap: 42,
-                  padding: 36,
+                  randomize: true,
+                  fit: true,
+                  padding: 44,
+                  componentSpacing: 85,
+                  nodeRepulsion: 28000,
+                  nodeOverlap: 22,
+                  idealEdgeLength: 96,
+                  edgeElasticity: 120,
+                  nestingFactor: 1.2,
+                  gravity: 0.35,
+                  numIter: 1200,
+                  initialTemp: 1000,
+                  coolingFactor: 0.99,
+                  minTemp: 1.0,
                 };
 
       cy.layout(layoutOptions as cytoscape.LayoutOptions).run();
@@ -698,6 +720,11 @@ export function GraphCanvas({
         nodeEl.data('border', st.border);
         nodeEl.data('textColor', st.text);
       });
+      cy.edges().forEach((item) => {
+        const edgeEl = item as cytoscape.EdgeSingular;
+        const rtype = String(edgeEl.data('type') ?? '');
+        edgeEl.data('edgeColor', getEdgeColor(rtype, theme));
+      });
     });
     const styleApi = (cy as unknown as { style: (s?: unknown) => { update?: () => void } }).style;
     if (typeof styleApi === 'function') {
@@ -710,36 +737,55 @@ export function GraphCanvas({
     const cy = cyRef.current;
     if (!cy) return;
     const hasImpact = upstreamIds.size > 0 || downstreamIds.size > 0;
+    const hasSelected = Boolean(selectedId) && nodes.some((n) => n.id === selectedId);
+    const neighborIds = new Set<string>();
+    if (!hasImpact && hasSelected && selectedId) {
+      for (const e of edges) {
+        if (e.source === selectedId) neighborIds.add(e.target);
+        else if (e.target === selectedId) neighborIds.add(e.source);
+      }
+    }
+
     cy.batch(() => {
       cy.nodes().forEach((item) => {
         const nodeEl = item as cytoscape.NodeSingular;
         const id = nodeEl.id();
         if (id.startsWith('group:')) return;
-        nodeEl.removeClass('active-node upstream downstream ai-hit dimmed');
+        nodeEl.removeClass('active-node neighbor-node upstream downstream ai-hit dimmed');
         if (id === selectedId) nodeEl.addClass('active-node');
         if (upstreamIds.has(id)) nodeEl.addClass('upstream');
         if (downstreamIds.has(id)) nodeEl.addClass('downstream');
         if (highlightedIds.has(id)) nodeEl.addClass('ai-hit');
-        if (hasImpact && id !== selectedId && !upstreamIds.has(id) && !downstreamIds.has(id)) {
-          nodeEl.addClass('dimmed');
+        if (hasImpact) {
+          if (id !== selectedId && !upstreamIds.has(id) && !downstreamIds.has(id)) {
+            nodeEl.addClass('dimmed');
+          }
+        } else if (hasSelected && id !== selectedId) {
+          if (neighborIds.has(id)) {
+            nodeEl.addClass('neighbor-node');
+          } else {
+            nodeEl.addClass('dimmed');
+          }
         }
       });
       cy.edges().forEach((item) => {
         const edgeEl = item as cytoscape.EdgeSingular;
         const src = edgeEl.source().id();
         const dst = edgeEl.target().id();
-        edgeEl.removeClass('impact-edge dimmed');
+        edgeEl.removeClass('impact-edge neighbor-edge dimmed');
         const isImpactEdge =
           (upstreamIds.has(src) || downstreamIds.has(src) || src === selectedId) &&
           (upstreamIds.has(dst) || downstreamIds.has(dst) || dst === selectedId);
-        if (hasImpact && isImpactEdge) {
-          edgeEl.addClass('impact-edge');
-        } else if (hasImpact) {
-          edgeEl.addClass('dimmed');
+        if (hasImpact) {
+          if (isImpactEdge) edgeEl.addClass('impact-edge');
+          else edgeEl.addClass('dimmed');
+        } else if (hasSelected && selectedId) {
+          if (src === selectedId || dst === selectedId) edgeEl.addClass('neighbor-edge');
+          else edgeEl.addClass('dimmed');
         }
       });
     });
-  }, [selectedId, upstreamIds, downstreamIds, highlightedIds]);
+  }, [selectedId, nodes, edges, upstreamIds, downstreamIds, highlightedIds]);
 
   const handleZoom = (factor: number) => {
     const cy = cyRef.current;

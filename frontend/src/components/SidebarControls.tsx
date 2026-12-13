@@ -1,6 +1,6 @@
 import { Filter, Layers, Search } from 'lucide-react';
 import type { AbstractionLevel, GraphNode, GraphStats } from '../types/graph';
-import { DARK_PALETTE, LIGHT_PALETTE, type ThemeMode } from '../utils/exportSvg';
+import { DARK_PALETTE, getEdgeColor, LIGHT_PALETTE, type ThemeMode } from '../utils/exportSvg';
 
 interface SidebarControlsProps {
   level: AbstractionLevel;
@@ -227,7 +227,8 @@ export function SidebarControls({
                 className={`rel-filter-chip ${activeRelTypes.has(r) ? 'on' : ''}`}
                 onClick={() => onToggleRelType(r)}
               >
-                {r}
+                <span className="rel-swatch" style={{ background: getEdgeColor(r, theme) }} />
+                <span>{r}</span>
               </button>
             ))}
         </div>

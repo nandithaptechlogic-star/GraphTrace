@@ -48,9 +48,9 @@
   --surface: #0f1520;
   --surface-alt: #141c2b;
   --surface-hover: #1b2437;
-  --canvas-bg: #0b1019;
-  --dot-grid: rgba(148, 163, 184, 0.11);
-  --hud-bg: rgba(15, 21, 32, 0.86);
+  --canvas-bg: #070a11;
+  --dot-grid: rgba(148, 163, 184, 0.055);
+  --hud-bg: rgba(12, 17, 29, 0.88);
   --border: #1e283a;
   --border-strong: #303e58;
   --ink: #f1f5f9;
@@ -490,6 +490,9 @@ textarea:focus-visible {
 
 .rel-filter-chip,
 .filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 10.5px;
   font-weight: 600;
   padding: 3px 7px;
@@ -499,6 +502,13 @@ textarea:focus-visible {
   color: var(--muted);
   cursor: pointer;
   transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.rel-swatch {
+  width: 10px;
+  height: 2px;
+  border-radius: 2px;
+  flex-shrink: 0;
 }
 
 .rel-filter-chip:hover,

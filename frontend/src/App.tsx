@@ -92,7 +92,7 @@ export default function App() {
   const [availableSystems, setAvailableSystems] = useState<string[]>([]);
   const [programFilter, setProgramFilter] = useState('');
   const [availablePrograms, setAvailablePrograms] = useState<string[]>([]);
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>('fcose');
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('cose');
   const [groupMode, setGroupMode] = useState<GroupMode>('none');
   const [serverGroups, setServerGroups] = useState<GroupClusterItem[]>([]);
   const [clusterMapActive, setClusterMapActive] = useState(false);
@@ -938,6 +938,12 @@ export default function App() {
               setInspectorOpen(true);
               setInspectorTab('inspect');
               void handleSelectNode(id);
+            }}
+            onClearSelection={() => {
+              detailsReqRef.current += 1;
+              setSelectedId(null);
+              setDetails(null);
+              setImpactData(null);
             }}
             onExpandNode={(id) => void handleExpandNode(id, 0, null)}
             onExpandMore={() => {

@@ -10,22 +10,22 @@ export interface NodeStyleCfg {
 export const LIGHT_PALETTE: Record<string, NodeStyleCfg> = {
   Enterprise: { bg: '#0f172a', border: '#020617', shape: 'round-hexagon', text: '#ffffff' },
   System: { bg: '#e2e8f0', border: '#94a3b8', shape: 'round-rectangle', text: '#0f172a' },
-  Application: { bg: '#6366f1', border: '#4338ca', shape: 'round-rectangle', text: '#ffffff' },
+  Application: { bg: '#5b4dff', border: '#4338ca', shape: 'round-rectangle', text: '#ffffff' },
   Program: { bg: '#4f46e5', border: '#3730a3', shape: 'round-rectangle', text: '#ffffff' },
-  Module: { bg: '#10b981', border: '#047857', shape: 'round-rectangle', text: '#ffffff' },
-  Class: { bg: '#8b5cf6', border: '#6d28d9', shape: 'diamond', text: '#ffffff' },
+  Module: { bg: '#059669', border: '#047857', shape: 'round-rectangle', text: '#ffffff' },
+  Class: { bg: '#7c3aed', border: '#5b21b6', shape: 'diamond', text: '#ffffff' },
   Section: { bg: '#7c3aed', border: '#5b21b6', shape: 'diamond', text: '#ffffff' },
-  Paragraph: { bg: '#0d9488', border: '#115e59', shape: 'round-tag', text: '#ffffff' },
-  Function: { bg: '#0284c7', border: '#0369a1', shape: 'round-tag', text: '#ffffff' },
-  Endpoint: { bg: '#059669', border: '#065f46', shape: 'round-pentagon', text: '#ffffff' },
+  Paragraph: { bg: '#0d9488', border: '#115e59', shape: 'ellipse', text: '#ffffff' },
+  Function: { bg: '#0284c7', border: '#0369a1', shape: 'ellipse', text: '#ffffff' },
+  Endpoint: { bg: '#ea580c', border: '#c2410c', shape: 'hexagon', text: '#ffffff' },
   Copybook: { bg: '#64748b', border: '#475569', shape: 'cut-rectangle', text: '#ffffff' },
   DynamicCallTarget: { bg: '#db2777', border: '#9d174d', shape: 'octagon', text: '#ffffff' },
-  File: { bg: '#d97706', border: '#92400e', shape: 'barrel', text: '#ffffff' },
+  File: { bg: '#059669', border: '#065f46', shape: 'round-rectangle', text: '#ffffff' },
   Table: { bg: '#ea580c', border: '#9a3412', shape: 'barrel', text: '#ffffff' },
   Column: { bg: '#64748b', border: '#475569', shape: 'ellipse', text: '#ffffff' },
   StoredProcedure: { bg: '#0891b2', border: '#155e75', shape: 'round-rectangle', text: '#ffffff' },
   View: { bg: '#14b8a6', border: '#0f766e', shape: 'round-diamond', text: '#ffffff' },
-  Trigger: { bg: '#a855f7', border: '#7e22ce', shape: 'hexagon', text: '#ffffff' },
+  Trigger: { bg: '#9333ea', border: '#6b21a8', shape: 'hexagon', text: '#ffffff' },
   BusinessRule: { bg: '#9333ea', border: '#6b21a8', shape: 'hexagon', text: '#ffffff' },
   Rule: { bg: '#9333ea', border: '#6b21a8', shape: 'hexagon', text: '#ffffff' },
   Variable: { bg: '#475569', border: '#334155', shape: 'ellipse', text: '#ffffff' },
@@ -36,15 +36,15 @@ export const DARK_PALETTE: Record<string, NodeStyleCfg> = {
   System: { bg: '#334155', border: '#64748b', shape: 'round-rectangle', text: '#f8fafc' },
   Application: { bg: '#818cf8', border: '#c7d2fe', shape: 'round-rectangle', text: '#0f172a' },
   Program: { bg: '#6366f1', border: '#a5b4fc', shape: 'round-rectangle', text: '#ffffff' },
-  Module: { bg: '#10b981', border: '#6ee7b7', shape: 'round-rectangle', text: '#022c22' },
+  Module: { bg: '#00d4a0', border: '#6ee7b7', shape: 'round-rectangle', text: '#022c22' },
   Class: { bg: '#a78bfa', border: '#ddd6fe', shape: 'diamond', text: '#1e1b4b' },
   Section: { bg: '#8b5cf6', border: '#c4b5fd', shape: 'diamond', text: '#ffffff' },
-  Paragraph: { bg: '#2dd4bf', border: '#99f6e4', shape: 'round-tag', text: '#042f2e' },
-  Function: { bg: '#38bdf8', border: '#bae6fd', shape: 'round-tag', text: '#082f49' },
-  Endpoint: { bg: '#34d399', border: '#a7f3d0', shape: 'round-pentagon', text: '#022c22' },
+  Paragraph: { bg: '#2dd4bf', border: '#99f6e4', shape: 'ellipse', text: '#042f2e' },
+  Function: { bg: '#38bdf8', border: '#bae6fd', shape: 'ellipse', text: '#082f49' },
+  Endpoint: { bg: '#fb923c', border: '#fed7aa', shape: 'hexagon', text: '#431407' },
   Copybook: { bg: '#94a3b8', border: '#cbd5e1', shape: 'cut-rectangle', text: '#0f172a' },
   DynamicCallTarget: { bg: '#f472b6', border: '#fbcfe8', shape: 'octagon', text: '#500724' },
-  File: { bg: '#fbbf24', border: '#fde68a', shape: 'barrel', text: '#1c1917' },
+  File: { bg: '#00d4a0', border: '#6ee7b7', shape: 'round-rectangle', text: '#022c22' },
   Table: { bg: '#fb923c', border: '#fed7aa', shape: 'barrel', text: '#1c1917' },
   Column: { bg: '#64748b', border: '#94a3b8', shape: 'ellipse', text: '#f8fafc' },
   StoredProcedure: { bg: '#22d3ee', border: '#a5f3fc', shape: 'round-rectangle', text: '#083344' },
@@ -54,6 +54,41 @@ export const DARK_PALETTE: Record<string, NodeStyleCfg> = {
   Rule: { bg: '#c084fc', border: '#e9d5ff', shape: 'hexagon', text: '#2e1065' },
   Variable: { bg: '#475569', border: '#64748b', shape: 'ellipse', text: '#f8fafc' },
 };
+
+export function getEdgeColor(relType: string, theme: ThemeMode): string {
+  const isDark = theme === 'dark';
+  switch (relType) {
+    case 'CALLS':
+    case 'PERFORMS':
+      return isDark ? '#38bdf8' : '#0284c7';
+    case 'DEFINES':
+    case 'DEFINED_IN':
+    case 'CONTAINS':
+    case 'CONTAINS_PROGRAM':
+    case 'HAS_COLUMN':
+    case 'HAS_SYSTEM':
+      return isDark ? '#00d4a0' : '#059669';
+    case 'IMPORTS':
+    case 'EXPOSES':
+    case 'INCLUDES':
+      return isDark ? '#fb923c' : '#ea580c';
+    case 'READS':
+    case 'WRITES':
+    case 'USES':
+      return isDark ? '#fbbf24' : '#d97706';
+    case 'APPLIES':
+    case 'CHILD_OF':
+    case 'BELONGS_TO':
+    case 'HAS_TRIGGER':
+      return isDark ? '#a78bfa' : '#7c3aed';
+    case 'DYNAMIC_CALLS':
+    case 'INHERITS_FROM':
+    case 'EXTENDS':
+      return isDark ? '#f472b6' : '#db2777';
+    default:
+      return isDark ? '#64748b' : '#94a3b8';
+  }
+}
 
 export interface SvgGroupInput {
   id: string;
