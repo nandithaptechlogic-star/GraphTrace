@@ -659,7 +659,7 @@ export default function App() {
           </div>
           <div>
             <div className="brand-title">CogniVex</div>
-            <div className="brand-sub">Enterprise Knowledge Graph Explorer</div>
+            <div className="brand-sub">Knowledge Graph Explorer</div>
           </div>
         </div>
 

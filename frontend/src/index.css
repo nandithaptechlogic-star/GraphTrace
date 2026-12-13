@@ -14,21 +14,24 @@
   --border-strong: #cdd3e0;
   --ink: #0f172a;
   --muted: #526075;
-  --accent: #c81e1e;
-  --accent-dark: #a31616;
-  --accent-soft: #fef2f2;
-  --accent-border: #fecaca;
-  --ok: #15803d;
+  --accent: #4f46e5;
+  --accent-dark: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.09);
+  --accent-border: rgba(79, 70, 229, 0.28);
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  --ok: #059669;
   --ok-soft: #ecfdf5;
-  --ok-border: #bbf7d0;
+  --ok-border: #a7f3d0;
   --warn: #b45309;
   --warn-soft: #fffbeb;
   --warn-border: #fde68a;
-  --info-bg: #eff6ff;
-  --info-ink: #1e40af;
-  --info-border: #bfdbfe;
-  --pill-bg: #ede9fe;
-  --pill-ink: #5b21b6;
+  --info-bg: rgba(79, 70, 229, 0.08);
+  --info-ink: #3730a3;
+  --info-border: rgba(79, 70, 229, 0.24);
+  --pill-bg: #eef2ff;
+  --pill-ink: #3730a3;
   --code-bg: #111827;
   --code-ink: #f8fafc;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
@@ -49,21 +52,24 @@
   --border-strong: #303e58;
   --ink: #f1f5f9;
   --muted: #94a3b8;
-  --accent: #ef4444;
-  --accent-dark: #dc2626;
-  --accent-soft: rgba(239, 68, 68, 0.16);
-  --accent-border: rgba(239, 68, 68, 0.42);
-  --ok: #4ade80;
-  --ok-soft: rgba(34, 197, 94, 0.14);
-  --ok-border: rgba(74, 222, 128, 0.35);
+  --accent: #6366f1;
+  --accent-dark: #4f46e5;
+  --accent-soft: rgba(99, 102, 241, 0.16);
+  --accent-border: rgba(99, 102, 241, 0.4);
+  --danger: #f87171;
+  --danger-soft: rgba(239, 68, 68, 0.14);
+  --danger-border: rgba(248, 113, 113, 0.35);
+  --ok: #34d399;
+  --ok-soft: rgba(16, 185, 129, 0.14);
+  --ok-border: rgba(52, 211, 153, 0.35);
   --warn: #fbbf24;
   --warn-soft: rgba(245, 158, 11, 0.15);
   --warn-border: rgba(251, 191, 36, 0.35);
-  --info-bg: rgba(59, 130, 246, 0.15);
-  --info-ink: #93c5fd;
-  --info-border: rgba(96, 165, 250, 0.35);
-  --pill-bg: rgba(139, 92, 246, 0.22);
-  --pill-ink: #ddd6fe;
+  --info-bg: rgba(99, 102, 241, 0.14);
+  --info-ink: #c7d2fe;
+  --info-border: rgba(129, 140, 248, 0.35);
+  --pill-bg: rgba(99, 102, 241, 0.2);
+  --pill-ink: #c7d2fe;
   --code-bg: #070a10;
   --code-ink: #e2e8f0;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -206,9 +212,9 @@ textarea:focus {
 }
 
 .status-pill.bad {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: var(--accent-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: var(--danger-border);
 }
 
 .workspace-grid {
@@ -645,6 +651,47 @@ textarea:focus-visible {
   margin: 0 2px;
 }
 
+.cy-hover-tooltip {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 9;
+  max-width: 300px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--hud-bg);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(2, 6, 23, 0.14);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.cy-hover-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.cy-hover-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cy-hover-hint {
+  font-size: 10px;
+  color: var(--muted);
+}
+
 .cy-minimap-box {
   position: absolute;
   bottom: 14px;
@@ -952,9 +999,9 @@ button:disabled {
 }
 
 .error-box {
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
 }
 
 .disclaimer-box {

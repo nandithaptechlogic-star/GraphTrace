@@ -126,7 +126,7 @@ export function RightInspector({
             {detailsLoading && <div className="muted-box">Loading entity details from Neo4j...</div>}
             {!detailsLoading && !node && (
               <div className="muted-box">
-                Select any node on the graph canvas to inspect its COBOL metadata, relationships, and source provenance.
+                Click any node on the canvas to inspect metadata and provenance.
               </div>
             )}
             {!detailsLoading && node && details && (
@@ -135,8 +135,11 @@ export function RightInspector({
                   <span className="badge-type">{node.nodeType}</span>
                   <h3>{node.label}</h3>
                   {typeof props.cobolKind === 'string' && (
-                    <div className="semantic-note">
-                      COBOL Execution Unit ({props.cobolKind}) — distinct from a conventional function.
+                    <div
+                      className="semantic-note"
+                      title="COBOL execution unit (distinct from a conventional function)"
+                    >
+                      COBOL Execution Unit · {props.cobolKind}
                     </div>
                   )}
                 </div>

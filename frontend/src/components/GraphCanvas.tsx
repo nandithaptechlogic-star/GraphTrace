@@ -143,53 +143,53 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
         'text-background-color': isDark ? '#0b1019' : '#fafbfd',
         'text-background-opacity': 0.9,
         'text-background-padding': '2px',
-        width: 1.35,
-        opacity: 0.62,
+        width: 1.25,
+        opacity: 0.48,
         'line-color': isDark ? '#475569' : '#94a3b8',
-        'target-arrow-color': isDark ? '#64748b' : '#64748b',
+        'target-arrow-color': isDark ? '#64748b' : '#94a3b8',
         'target-arrow-shape': 'triangle',
         'curve-style': 'bezier',
-        'arrow-scale': 0.72,
+        'arrow-scale': 0.7,
       },
     },
     {
       selector: 'edge[type = "READS"], edge[type = "WRITES"]',
       style: {
         'line-style': 'dashed',
-        'line-color': isDark ? '#f59e0b' : '#b45309',
-        'target-arrow-color': isDark ? '#f59e0b' : '#b45309',
+        'line-color': isDark ? '#f59e0b' : '#d97706',
+        'target-arrow-color': isDark ? '#f59e0b' : '#d97706',
       },
     },
     {
       selector: 'edge[type = "CALLS"], edge[type = "PERFORMS"]',
       style: {
-        width: 2.2,
-        'line-color': isDark ? '#60a5fa' : '#2563eb',
-        'target-arrow-color': isDark ? '#60a5fa' : '#2563eb',
+        width: 1.75,
+        'line-color': isDark ? '#818cf8' : '#6366f1',
+        'target-arrow-color': isDark ? '#818cf8' : '#6366f1',
       },
     },
     {
       selector: 'edge[type = "DYNAMIC_CALLS"]',
       style: {
-        width: 2.0,
+        width: 1.7,
         'line-style': 'dotted',
-        'line-color': isDark ? '#f472b6' : '#be185d',
-        'target-arrow-color': isDark ? '#f472b6' : '#be185d',
+        'line-color': isDark ? '#f472b6' : '#db2777',
+        'target-arrow-color': isDark ? '#f472b6' : '#db2777',
       },
     },
     {
       selector: 'edge[type = "IMPORTS"], edge[type = "EXPOSES"], edge[type = "HAS_TRIGGER"]',
       style: {
-        width: 1.9,
-        'line-color': isDark ? '#34d399' : '#059669',
-        'target-arrow-color': isDark ? '#34d399' : '#059669',
+        width: 1.65,
+        'line-color': isDark ? '#34d399' : '#10b981',
+        'target-arrow-color': isDark ? '#34d399' : '#10b981',
       },
     },
     {
       selector: 'edge[type = "APPLIES"]',
       style: {
-        'line-color': isDark ? '#a78bfa' : '#7c3aed',
-        'target-arrow-color': isDark ? '#a78bfa' : '#7c3aed',
+        'line-color': isDark ? '#c084fc' : '#8b5cf6',
+        'target-arrow-color': isDark ? '#c084fc' : '#8b5cf6',
       },
     },
     {
@@ -200,41 +200,41 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
       selector: 'node.upstream',
       style: {
         'border-color': '#f59e0b',
-        'border-width': 4,
+        'border-width': 3.5,
         opacity: 1,
       },
     },
     {
       selector: 'node.downstream',
       style: {
-        'border-color': '#ef4444',
-        'border-width': 4,
+        'border-color': '#f43f5e',
+        'border-width': 3.5,
         opacity: 1,
       },
     },
     {
       selector: 'node.ai-hit',
       style: {
-        'border-color': '#38bdf8',
-        'border-width': 4,
+        'border-color': '#22d3ee',
+        'border-width': 3.5,
         opacity: 1,
       },
     },
     {
       selector: 'edge.impact-edge',
       style: {
-        'line-color': '#ef4444',
-        'target-arrow-color': '#ef4444',
-        width: 2.8,
+        'line-color': '#f43f5e',
+        'target-arrow-color': '#f43f5e',
+        width: 2.5,
         opacity: 1,
       },
     },
     {
       selector: 'edge:selected',
       style: {
-        'line-color': isDark ? '#38bdf8' : '#0284c7',
-        'target-arrow-color': isDark ? '#38bdf8' : '#0284c7',
-        width: 3.4,
+        'line-color': isDark ? '#818cf8' : '#4f46e5',
+        'target-arrow-color': isDark ? '#818cf8' : '#4f46e5',
+        width: 3,
         opacity: 1,
         'z-index': 999,
       },
@@ -243,9 +243,9 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
       selector: 'node:selected, node.active-node',
       style: {
         'border-color': isDark ? '#f8fafc' : '#0f172a',
-        'border-width': 4,
-        'underlay-color': '#ef4444',
-        'underlay-opacity': 0.28,
+        'border-width': 3,
+        'underlay-color': '#6366f1',
+        'underlay-opacity': 0.26,
         'underlay-padding': 6,
         opacity: 1,
       },
@@ -298,6 +298,13 @@ export function GraphCanvas({
 
   const [zoomPercent, setZoomPercent] = useState(100);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
+  const [hoveredInfo, setHoveredInfo] = useState<{
+    title: string;
+    badge: string;
+    color?: string;
+    meta?: string;
+    hint: string;
+  } | null>(null);
   const [showMinimap, setShowMinimap] = useState(true);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const minimapBoundsRef = useRef<{ minX: number; minY: number; scale: number; padX: number; padY: number } | null>(
@@ -429,6 +436,45 @@ export function GraphCanvas({
       if (!id.startsWith('group:')) {
         onExpandRef.current(id);
       }
+    });
+
+    cy.on('mouseover', 'node', (evt) => {
+      const id = evt.target.id();
+      if (id.startsWith('group:')) return;
+      const n = nodesMapRef.current.get(id);
+      if (!n) return;
+      const src = n.properties?.sourceFile ? String(n.properties.sourceFile) : '';
+      const line = n.properties?.startLine ? `:${String(n.properties.startLine)}` : '';
+      setHoveredInfo({
+        title: n.label,
+        badge: n.nodeType,
+        color: String(evt.target.data('bg') ?? '#6366f1'),
+        meta: src ? `${src}${line}` : undefined,
+        hint: 'Click to inspect · Double-click to expand',
+      });
+    });
+
+    cy.on('mouseout', 'node', () => {
+      setHoveredInfo(null);
+    });
+
+    cy.on('mouseover', 'edge', (evt) => {
+      const e = edgesMapRef.current.get(evt.target.id());
+      if (!e) return;
+      const srcLbl = nodesMapRef.current.get(e.source)?.label ?? e.source;
+      const tgtLbl = nodesMapRef.current.get(e.target)?.label ?? e.target;
+      setHoveredInfo({
+        title: `${srcLbl} → ${tgtLbl}`,
+        badge: e.type,
+        meta: e.properties?.sourceFile
+          ? `${String(e.properties.sourceFile)}${e.properties?.startLine ? `:${String(e.properties.startLine)}` : ''}`
+          : undefined,
+        hint: 'Click relationship to inspect provenance',
+      });
+    });
+
+    cy.on('mouseout', 'edge', () => {
+      setHoveredInfo(null);
     });
 
     cy.on('zoom', () => {
@@ -811,12 +857,6 @@ export function GraphCanvas({
     }
   };
 
-  const presentTypes = Array.from(new Set(nodes.map((n) => n.nodeType)));
-  const activeLegendTypes =
-    presentTypes.length > 0
-      ? presentTypes
-      : ['System', 'Program', 'Section', 'Paragraph', 'File', 'Table', 'BusinessRule', 'Variable'];
-  const activePalette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
   const effectiveLayoutLabel =
     groupMode !== 'none' && layoutMode === 'dagre'
       ? 'Auto Concentric'
@@ -935,13 +975,21 @@ export function GraphCanvas({
 
       <div className="workspace-kpi-bar">
         <span className="kpi-left">
-          View: <strong>{levelLabel ?? 'Graph'}</strong> ({effectiveLayoutLabel})
-          {truncated ? ' · Bounded subgraph (double-click to expand)' : ''}
+          <strong>{levelLabel ?? 'Graph'}</strong> &middot; {effectiveLayoutLabel}
+          {truncated ? (
+            <span
+              className="muted-tag"
+              style={{ marginLeft: 8 }}
+              title="Showing bounded subgraph to keep rendering fast. Filter, search, or double-click a node to expand."
+            >
+              (Bounded)
+            </span>
+          ) : null}
         </span>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           <span>
             Showing <strong>{nodes.length}</strong> nodes &bull; <strong>{edges.length}</strong> edges
-            {typeof totalDbNodes === 'number' ? ` (of ${totalDbNodes} in Neo4j)` : ''}
+            {typeof totalDbNodes === 'number' ? ` (of ${totalDbNodes})` : ''}
           </span>
           {(offset > 0 || hasMore) && (
             <span style={{ display: 'inline-flex', gap: 4 }}>
@@ -955,12 +1003,6 @@ export function GraphCanvas({
           )}
         </div>
       </div>
-
-      {layoutMode === 'dagre' && groupMode !== 'none' && (
-        <div className="canvas-banner">
-          Dagre auto-switched to Concentric layout for compound grouping.
-        </div>
-      )}
 
       {groupMode !== 'none' && serverGroups.length > 0 && (
         <div className="cluster-strip" data-testid="server-clusters-bar">
@@ -1030,6 +1072,19 @@ export function GraphCanvas({
 
       <div className="cy-stage-wrap">
         <div ref={containerRef} className="cy-container" />
+        {hoveredInfo && (
+          <div className="cy-hover-tooltip" role="status" aria-live="polite">
+            <div className="cy-hover-title">
+              {hoveredInfo.color && (
+                <span className="entity-filter-dot" style={{ background: hoveredInfo.color }} />
+              )}
+              <span className="truncate">{hoveredInfo.title}</span>
+              <span className="badge-type">{hoveredInfo.badge}</span>
+            </div>
+            {hoveredInfo.meta && <div className="cy-hover-meta">{hoveredInfo.meta}</div>}
+            <div className="cy-hover-hint">{hoveredInfo.hint}</div>
+          </div>
+        )}
         <div className="cy-floating-hud" role="toolbar" aria-label="Canvas zoom controls">
           <button type="button" className="hud-icon-btn" title="Zoom out" onClick={() => handleZoom(0.8)}>
             <ZoomOut size={14} />
@@ -1085,16 +1140,6 @@ export function GraphCanvas({
             />
           </div>
         )}
-      </div>
-
-      <div className="canvas-legend">
-        {activeLegendTypes.map((type) => (
-          <span key={type} className="legend-item">
-            <span className="legend-dot" style={{ background: activePalette[type].bg }} />
-            {type}
-          </span>
-        ))}
-        <span className="legend-hint">Click to inspect &bull; Double-click to expand</span>
       </div>
     </div>
   );

@@ -92,11 +92,11 @@ export function SidebarControls({
             <button
               key={l.id}
               type="button"
+              title={l.hint}
               className={`level-btn ${level === l.id ? 'active' : ''}`}
               onClick={() => onLevelChange(l.id)}
             >
               <span className="level-name">{l.label}</span>
-              <span className="level-hint">{l.hint}</span>
             </button>
           ))}
         </div>
