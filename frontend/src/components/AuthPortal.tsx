@@ -106,6 +106,8 @@ export function AuthPortal({
   const [step, setStep] = useState<'form' | 'verify'>('form');
   const [verificationState, setVerificationState] = useState<SendVerificationResponse | null>(null);
   const [verificationCode, setVerificationCode] = useState('');
+  const [resendCooldownLeft, setResendCooldownLeft] = useState(0);
+  const [resending, setResending] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,6 +116,14 @@ export function AuthPortal({
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (resendCooldownLeft <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldownLeft((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldownLeft]);
 
   const loadCaptcha = useCallback(async () => {
     setCaptchaLoading(true);
@@ -278,12 +288,42 @@ export function AuthPortal({
       });
       setVerificationState(res);
       setVerificationCode('');
+      setResendCooldownLeft(res.resendCooldownSec ?? regConfig?.resendCooldownSec ?? 60);
       setStep('verify');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to send verification code.');
       void loadCaptcha();
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!verificationState || resendCooldownLeft > 0) return;
+    setResending(true);
+    setError(null);
+    try {
+      const res = await api.resendVerification({
+        verification_id: verificationState.verificationId,
+        username: regUsername.trim(),
+        email: verificationState.email,
+        phone: verificationState.phone,
+        role: selectedRole,
+        display_name: regUsername.trim(),
+        admin_invite_code: selectedRole === 'admin' ? adminInviteCode.trim() : undefined,
+      });
+      setVerificationState(res);
+      setVerificationCode('');
+      setResendCooldownLeft(res.resendCooldownSec ?? regConfig?.resendCooldownSec ?? 60);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to resend verification code.';
+      setError(msg);
+      const match = /wait\s+(\d+)s/i.exec(msg);
+      if (match) {
+        setResendCooldownLeft(Number(match[1]));
+      }
+    } finally {
+      setResending(false);
     }
   };
 
@@ -717,14 +757,17 @@ export function AuthPortal({
                 {verificationState.localSandboxCode && (
                   <div className="sandbox-code-box">
                     <strong>Local Dev Verification Code:</strong> <code>{verificationState.localSandboxCode}</code>
-                    <span>No live email/SMS was sent because SMTP/Twilio keys are unset in backend/.env.</span>
+                    <span>No live email/SMS was sent because Brevo/SMTP/Twilio keys are unset in backend/.env.</span>
                   </div>
                 )}
               </div>
             )}
 
             <label className="field-label">
-              <span>6-Digit Verification Code</span>
+              <span>
+                6-Digit Verification Code (valid {Math.max(1, Math.round((verificationState?.expiresIn ?? 300) / 60))} min • max{' '}
+                {verificationState?.maxAttempts ?? 5} attempts)
+              </span>
               <input
                 type="text"
                 inputMode="numeric"
@@ -739,7 +782,7 @@ export function AuthPortal({
               {fieldErrors.verificationCode && <span className="field-error-text">{fieldErrors.verificationCode}</span>}
             </label>
 
-            <button type="submit" className="btn-primary-sm landing-submit-btn" disabled={loading}>
+            <button type="submit" className="btn-primary-sm landing-submit-btn" disabled={loading || resending}>
               <UserPlus size={14} /> {loading ? 'Creating Account...' : 'Create Account & Send Welcome Email'}
             </button>
 
@@ -747,24 +790,36 @@ export function AuthPortal({
               <button
                 type="button"
                 className="btn-secondary-sm"
-                disabled={loading}
+                disabled={loading || resending || resendCooldownLeft > 0}
+                onClick={() => void handleResendVerification()}
+              >
+                {resending
+                  ? 'Resending OTP...'
+                  : resendCooldownLeft > 0
+                    ? `Resend OTP (${resendCooldownLeft}s)`
+                    : 'Resend OTP'}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                disabled={loading || resending}
                 onClick={() => {
                   setStep('form');
                   setError(null);
                   void loadCaptcha();
                 }}
               >
-                Edit details / Resend
-              </button>
-              <button
-                type="button"
-                className="btn-secondary-sm"
-                disabled={loading}
-                onClick={() => switchMode('login')}
-              >
-                Back to Sign In
+                Edit details
               </button>
             </div>
+            <button
+              type="button"
+              className="btn-secondary-sm landing-submit-btn"
+              disabled={loading || resending}
+              onClick={() => switchMode('login')}
+            >
+              Back to Sign In
+            </button>
           </form>
         </>
       )}
@@ -789,7 +844,7 @@ export function AuthPortal({
                 1. <strong>Role-Based Access:</strong> Viewer accounts can inspect, filter, query, and export graphs cleanly without mutating Neo4j data. Operator accounts may submit repositories and schemas under configured safety limits. Administrator privileges require explicit invite authorization.
               </p>
               <p className="muted-sm">
-                2. <strong>Credential &amp; Verification Integrity:</strong> Passwords are stored using salted PBKDF2-HMAC-SHA256 (`240,000` iterations). Email verification codes and welcome messages are delivered only when Gmail SMTP credentials are configured on the backend; Twilio credentials are required for SMS OTP delivery.
+                2. <strong>Credential &amp; Verification Integrity:</strong> Passwords are stored using salted PBKDF2-HMAC-SHA256 (`240,000` iterations). OTPs are stored hashed with per-challenge salts (5-minute expiry, 5 max attempts, one-time use). Email verification codes and welcome messages are delivered only when Brevo API or Gmail SMTP credentials are configured on the backend; Twilio credentials are required for SMS OTP delivery.
               </p>
               <p className="muted-sm">
                 3. <strong>Responsible Analysis:</strong> Only upload or connect repositories and databases that you are authorized to inspect.

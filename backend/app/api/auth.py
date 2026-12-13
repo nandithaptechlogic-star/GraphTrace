@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel, Field
 
 from app.auth.notifications import (
+    brevo_is_configured,
+    email_delivery_is_configured,
     generate_captcha_text,
     render_captcha_svg,
     send_verification_email,
@@ -17,7 +19,7 @@ from app.auth.notifications import (
     smtp_is_configured,
     twilio_is_configured,
 )
-from app.auth.service import AuthStore, AuthenticatedUser, get_auth_store, get_current_user
+from app.auth.service import AuthStore, AuthenticatedUser, OtpCooldownError, get_auth_store, get_current_user
 from app.config import Settings, get_settings
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -43,6 +45,16 @@ class SendVerificationRequest(BaseModel):
     captcha_id: str = Field(..., min_length=8, max_length=64)
     captcha_answer: str = Field(..., min_length=1, max_length=16)
     accepted_terms: bool = False
+    admin_invite_code: str = Field(default="", max_length=128)
+
+
+class ResendVerificationRequest(BaseModel):
+    verification_id: str = Field(..., min_length=8, max_length=64)
+    username: str = Field(..., min_length=3, max_length=60)
+    email: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=24)
+    role: str = Field(default="viewer", min_length=4, max_length=20)
+    display_name: Optional[str] = Field(default=None, max_length=80)
     admin_invite_code: str = Field(default="", max_length=128)
 
 
@@ -87,10 +99,86 @@ def get_captcha(store: AuthStore = Depends(get_auth_store)):
 @router.get("/registration-config")
 def get_registration_config(settings: Settings = Depends(get_settings)):
     return {
+        "emailConfigured": email_delivery_is_configured(settings),
+        "brevoConfigured": brevo_is_configured(settings),
         "smtpConfigured": smtp_is_configured(settings),
         "smsConfigured": twilio_is_configured(settings),
         "adminInviteConfigured": bool((settings.auth_admin_signup_code or "").strip()),
+        "otpTtlSec": int(settings.otp_ttl_sec),
+        "otpMaxAttempts": int(settings.otp_max_attempts),
+        "resendCooldownSec": int(settings.otp_resend_cooldown_sec),
         "roles": ["viewer", "operator", "admin"],
+    }
+
+
+def _deliver_otp_channels(
+    *,
+    settings: Settings,
+    store: AuthStore,
+    issued: dict,
+    username: str,
+    display_name: str,
+    email: str,
+    phone: str,
+    role: str,
+) -> dict:
+    has_email = bool(email)
+    has_phone = bool(phone)
+    email_ready = email_delivery_is_configured(settings)
+    sms_ready = twilio_is_configured(settings)
+    can_deliver_live = (has_email and email_ready) or (has_phone and sms_ready)
+
+    if settings.app_env != "local" and not can_deliver_live:
+        store.rollback_failed_verification(issued["verificationId"], username, email, phone)
+        raise HTTPException(
+            status_code=503,
+            detail="Email or SMS verification gateway must be configured for the selected contact channel in production.",
+        )
+
+    email_result = (
+        send_verification_email(
+            settings=settings,
+            to_email=email,
+            username=display_name,
+            role=role,
+            code=issued["code"],
+            ttl_sec=int(settings.otp_ttl_sec),
+        )
+        if has_email
+        else {"status": "skipped", "detail": "No email address provided."}
+    )
+    sms_result = (
+        send_verification_sms(
+            settings=settings,
+            to_phone=phone,
+            code=issued["code"],
+            ttl_sec=int(settings.otp_ttl_sec),
+        )
+        if has_phone
+        else {"status": "skipped", "detail": "No phone number provided."}
+    )
+
+    if has_email and email_ready and email_result["status"] == "failed":
+        store.rollback_failed_verification(issued["verificationId"], username, email, phone)
+        raise HTTPException(status_code=502, detail=email_result["detail"])
+    if not has_email and has_phone and sms_ready and sms_result["status"] == "failed":
+        store.rollback_failed_verification(issued["verificationId"], username, email, phone)
+        raise HTTPException(status_code=502, detail=sms_result["detail"])
+
+    sandbox_code = None
+    if not can_deliver_live and settings.app_env == "local":
+        sandbox_code = issued["code"]
+
+    return {
+        "verificationId": issued["verificationId"],
+        "expiresIn": issued["expiresIn"],
+        "resendCooldownSec": issued["resendCooldownSec"],
+        "maxAttempts": int(settings.otp_max_attempts),
+        "email": email,
+        "phone": phone,
+        "emailDelivery": email_result,
+        "smsDelivery": sms_result,
+        "localSandboxCode": sandbox_code,
     }
 
 
@@ -114,65 +202,74 @@ def send_verification(
             role=payload.role,
         )
         store.verify_and_consume_captcha(payload.captcha_id, payload.captcha_answer)
+        issued = store.create_verification_code(
+            username=normalized["username"],
+            email=normalized["email"],
+            phone=normalized["phone"],
+            role=normalized["role"],
+        )
+    except OtpCooldownError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    has_email = bool(normalized["email"])
-    has_phone = bool(normalized["phone"])
-    can_deliver_live = (has_email and smtp_is_configured(settings)) or (has_phone and twilio_is_configured(settings))
-
-    if settings.app_env != "local" and not can_deliver_live:
-        raise HTTPException(
-            status_code=503,
-            detail="Email or SMS verification gateway must be configured for the selected contact channel in production.",
-        )
-
-    issued = store.create_verification_code(
+    return _deliver_otp_channels(
+        settings=settings,
+        store=store,
+        issued=issued,
         username=normalized["username"],
+        display_name=normalized["displayName"],
         email=normalized["email"],
         phone=normalized["phone"],
         role=normalized["role"],
     )
 
-    email_result = (
-        send_verification_email(
-            settings=settings,
-            to_email=normalized["email"],
-            username=normalized["displayName"],
+
+@router.post("/resend-verification")
+def resend_verification(
+    payload: ResendVerificationRequest,
+    settings: Settings = Depends(get_settings),
+    store: AuthStore = Depends(get_auth_store),
+):
+    _check_admin_signup_authorization(payload.role, payload.admin_invite_code, settings)
+    try:
+        normalized = store.validate_registration_inputs(
+            username=payload.username,
+            email=payload.email,
+            phone=payload.phone,
+            role=payload.role,
+            display_name=payload.display_name,
+        )
+        issued = store.resend_verification_code(
+            previous_verification_id=payload.verification_id,
+            username=normalized["username"],
+            email=normalized["email"],
+            phone=normalized["phone"],
             role=normalized["role"],
-            code=issued["code"],
         )
-        if has_email
-        else {"status": "skipped", "detail": "No email address provided."}
+    except OtpCooldownError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return _deliver_otp_channels(
+        settings=settings,
+        store=store,
+        issued=issued,
+        username=normalized["username"],
+        display_name=normalized["displayName"],
+        email=normalized["email"],
+        phone=normalized["phone"],
+        role=normalized["role"],
     )
-    sms_result = (
-        send_verification_sms(
-            settings=settings,
-            to_phone=normalized["phone"],
-            code=issued["code"],
-        )
-        if has_phone
-        else {"status": "skipped", "detail": "No phone number provided."}
-    )
-
-    if has_email and smtp_is_configured(settings) and email_result["status"] == "failed":
-        raise HTTPException(status_code=502, detail=email_result["detail"])
-    if not has_email and has_phone and twilio_is_configured(settings) and sms_result["status"] == "failed":
-        raise HTTPException(status_code=502, detail=sms_result["detail"])
-
-    sandbox_code = None
-    if not can_deliver_live and settings.app_env == "local":
-        sandbox_code = issued["code"]
-
-    return {
-        "verificationId": issued["verificationId"],
-        "expiresIn": issued["expiresIn"],
-        "email": normalized["email"],
-        "phone": normalized["phone"],
-        "emailDelivery": email_result,
-        "smsDelivery": sms_result,
-        "localSandboxCode": sandbox_code,
-    }
 
 
 @router.post("/register")
@@ -210,7 +307,7 @@ def register_account(
             allowed_projects=["*"],
             email=normalized["email"] or None,
             phone=normalized["phone"] or None,
-            email_verified=bool(normalized["email"] and smtp_is_configured(settings)),
+            email_verified=bool(normalized["email"] and email_delivery_is_configured(settings)),
             phone_verified=bool(normalized["phone"] and twilio_is_configured(settings)),
         )
     except ValueError as exc:

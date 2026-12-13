@@ -147,9 +147,14 @@ export interface CaptchaChallenge {
 }
 
 export interface RegistrationConfig {
+  emailConfigured?: boolean;
+  brevoConfigured?: boolean;
   smtpConfigured: boolean;
   smsConfigured: boolean;
   adminInviteConfigured: boolean;
+  otpTtlSec?: number;
+  otpMaxAttempts?: number;
+  resendCooldownSec?: number;
   roles: UserRole[];
 }
 
@@ -161,6 +166,8 @@ export interface DeliveryStatus {
 export interface SendVerificationResponse {
   verificationId: string;
   expiresIn: number;
+  resendCooldownSec?: number;
+  maxAttempts?: number;
   email: string;
   phone: string;
   emailDelivery: DeliveryStatus;

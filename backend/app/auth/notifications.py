@@ -1,4 +1,4 @@
-"""CAPTCHA SVG rendering and real Gmail SMTP / Twilio SMS delivery helpers."""
+"""CAPTCHA SVG rendering and real Brevo / Gmail SMTP / Twilio SMS delivery helpers."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from app.config import Settings
 logger = logging.getLogger("cognivex.auth.notifications")
 
 _CAPTCHA_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+_BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
 
 
 def generate_captcha_text(length: int = 6) -> str:
@@ -71,8 +72,16 @@ def render_captcha_svg(code: str) -> str:
     )
 
 
+def brevo_is_configured(settings: Settings) -> bool:
+    return bool((settings.brevo_api_key or "").strip())
+
+
 def smtp_is_configured(settings: Settings) -> bool:
     return bool((settings.smtp_user or "").strip() and (settings.smtp_password or "").strip())
+
+
+def email_delivery_is_configured(settings: Settings) -> bool:
+    return brevo_is_configured(settings) or smtp_is_configured(settings)
 
 
 def twilio_is_configured(settings: Settings) -> bool:
@@ -83,11 +92,73 @@ def twilio_is_configured(settings: Settings) -> bool:
     )
 
 
+def _send_email_brevo(
+    settings: Settings,
+    to_email: str,
+    to_name: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+) -> Dict[str, str]:
+    api_key = (settings.brevo_api_key or "").strip()
+    if not api_key:
+        return {
+            "status": "not_configured",
+            "detail": "Set BREVO_API_KEY and BREVO_SENDER_EMAIL in backend/.env to deliver real emails.",
+        }
+    sender_email = (settings.brevo_sender_email or settings.smtp_from or settings.smtp_user or "").strip()
+    if not sender_email:
+        return {
+            "status": "failed",
+            "detail": "BREVO_API_KEY is set, but BREVO_SENDER_EMAIL is missing in backend/.env. Set a verified Brevo sender address.",
+        }
+    sender_name = (settings.brevo_sender_name or "CogniVex").strip() or "CogniVex"
+
+    try:
+        with httpx.Client(timeout=12.0) as client:
+            resp = client.post(
+                _BREVO_API_URL,
+                headers={
+                    "api-key": api_key,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                json={
+                    "sender": {"name": sender_name, "email": sender_email},
+                    "to": [{"email": to_email, "name": (to_name or to_email).strip()}],
+                    "subject": subject,
+                    "textContent": text_body,
+                    "htmlContent": html_body,
+                },
+            )
+        if 200 <= resp.status_code < 300:
+            return {"status": "sent", "detail": f"Email sent to {to_email} via Brevo."}
+
+        err_msg = f"HTTP {resp.status_code}"
+        try:
+            err_body = resp.json()
+            if isinstance(err_body, dict) and err_body.get("message"):
+                err_msg = f"HTTP {resp.status_code}: {str(err_body['message'])[:180]}"
+        except Exception:
+            pass
+        logger.warning("Brevo email delivery failed (%s)", err_msg)
+        return {
+            "status": "failed",
+            "detail": f"Brevo email delivery failed ({err_msg}). Verify BREVO_API_KEY and verified BREVO_SENDER_EMAIL.",
+        }
+    except Exception as exc:
+        logger.warning("Brevo email delivery exception (%s)", type(exc).__name__)
+        return {
+            "status": "failed",
+            "detail": f"Brevo email delivery failed ({type(exc).__name__}). Verify network access and BREVO_API_KEY.",
+        }
+
+
 def _send_email_smtp(settings: Settings, to_email: str, subject: str, text_body: str, html_body: str) -> Dict[str, str]:
     if not smtp_is_configured(settings):
         return {
             "status": "not_configured",
-            "detail": "Set SMTP_USER and SMTP_PASSWORD (Gmail App Password) in backend/.env to deliver real emails.",
+            "detail": "Set BREVO_API_KEY and BREVO_SENDER_EMAIL (or SMTP_USER and SMTP_PASSWORD) in backend/.env to deliver real emails.",
         }
 
     sender = (settings.smtp_from or settings.smtp_user).strip()
@@ -115,25 +186,51 @@ def _send_email_smtp(settings: Settings, to_email: str, subject: str, text_body:
         }
 
 
-def send_verification_email(settings: Settings, to_email: str, username: str, role: str, code: str) -> Dict[str, str]:
+def _send_email(
+    settings: Settings,
+    to_email: str,
+    to_name: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+) -> Dict[str, str]:
+    if brevo_is_configured(settings):
+        return _send_email_brevo(settings, to_email, to_name, subject, text_body, html_body)
+    if smtp_is_configured(settings):
+        return _send_email_smtp(settings, to_email, subject, text_body, html_body)
+    return {
+        "status": "not_configured",
+        "detail": "Set BREVO_API_KEY and BREVO_SENDER_EMAIL (or SMTP_USER and SMTP_PASSWORD) in backend/.env to deliver real emails.",
+    }
+
+
+def send_verification_email(
+    settings: Settings,
+    to_email: str,
+    username: str,
+    role: str,
+    code: str,
+    ttl_sec: int = 300,
+) -> Dict[str, str]:
     safe_user = html.escape(username)
     safe_role = html.escape(role)
     safe_code = html.escape(code)
+    ttl_minutes = max(1, round(ttl_sec / 60))
     text_body = (
         f"Hi {username},\n\n"
         f"Your CogniVex verification code for the {role} account is: {code}\n"
-        f"This code expires in 10 minutes.\n\n"
+        f"This code expires in {ttl_minutes} minutes and can only be used once.\n\n"
         f"If you did not request this account, you can safely ignore this email."
     )
     html_body = (
         f"<div style='font-family:Segoe UI,sans-serif;max-width:520px;margin:0 auto;padding:20px;background:#0f172a;color:#e2e8f0;border-radius:10px;'>"
         f"<h2 style='margin:0 0 12px;color:#ffffff;'>CogniVex Account Verification</h2>"
-        f"<p style='margin:0 0 12px;'>Hi <strong>{safe_user}</strong>, enter this verification code to create your <strong>{safe_role}</strong> account:</p>"
+        f"<p style='margin:0 0 12px;'>Hi <strong>{safe_user}</strong>, enter this 6-digit OTP to create your <strong>{safe_role}</strong> account:</p>"
         f"<div style='font-size:28px;font-weight:700;letter-spacing:6px;padding:14px 18px;background:#1e293b;color:#a5b4fc;border-radius:8px;text-align:center;'>{safe_code}</div>"
-        f"<p style='margin:14px 0 0;font-size:13px;color:#94a3b8;'>Expires in 10 minutes.</p>"
+        f"<p style='margin:14px 0 0;font-size:13px;color:#94a3b8;'>Expires in {ttl_minutes} minutes. Single-use only (max 5 attempts).</p>"
         f"</div>"
     )
-    return _send_email_smtp(settings, to_email, "Your CogniVex verification code", text_body, html_body)
+    return _send_email(settings, to_email, username, "Your CogniVex verification code", text_body, html_body)
 
 
 def send_welcome_email(settings: Settings, to_email: str, username: str, role: str) -> Dict[str, str]:
@@ -153,10 +250,11 @@ def send_welcome_email(settings: Settings, to_email: str, username: str, role: s
         f"<p style='margin:16px 0 0;font-size:13px;color:#94a3b8;'>— Team CogniVex</p>"
         f"</div>"
     )
-    return _send_email_smtp(settings, to_email, f"Welcome to CogniVex, {username}", text_body, html_body)
+    return _send_email(settings, to_email, username, f"Welcome to CogniVex, {username}", text_body, html_body)
 
 
-def send_verification_sms(settings: Settings, to_phone: str, code: str) -> Dict[str, str]:
+def send_verification_sms(settings: Settings, to_phone: str, code: str, ttl_sec: int = 300) -> Dict[str, str]:
+    ttl_minutes = max(1, round(ttl_sec / 60))
     if not twilio_is_configured(settings):
         return {
             "status": "not_configured",
@@ -176,7 +274,7 @@ def send_verification_sms(settings: Settings, to_phone: str, code: str) -> Dict[
                 data={
                     "To": to_phone,
                     "From": from_num,
-                    "Body": f"CogniVex verification code: {code}. Valid for 10 minutes.",
+                    "Body": f"CogniVex verification code: {code}. Valid for {ttl_minutes} minutes.",
                 },
             )
         if 200 <= resp.status_code < 300:

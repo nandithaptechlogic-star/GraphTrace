@@ -195,6 +195,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'test-jwt-token');
+    window.location.hash = '';
     document.documentElement.dataset.theme = 'light';
     vi.restoreAllMocks();
 
@@ -873,5 +874,78 @@ describe('CogniVex App UI & State Regression Suite', () => {
     expect(screen.getByText('BANKING_SCHEMA.sql')).toBeInTheDocument();
     expect(screen.getByText('Lines').nextElementSibling).toHaveTextContent('23');
     expect(screen.getByText(/PRINCIPAL DECIMAL\(11, 2\) NOT NULL/)).toBeInTheDocument();
+  });
+
+  it('enforces OTP resend cooldown UI countdown and triggers resendVerification when ready', async () => {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    window.location.hash = '#/register';
+    vi.spyOn(api, 'getCaptcha').mockResolvedValue({
+      captchaId: 'cap-resend-1',
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="210" height="64"></svg>',
+      expiresIn: 300,
+    });
+    vi.spyOn(api, 'registrationConfig').mockResolvedValue({
+      emailConfigured: true,
+      brevoConfigured: true,
+      smtpConfigured: false,
+      smsConfigured: false,
+      adminInviteConfigured: false,
+      otpTtlSec: 300,
+      otpMaxAttempts: 5,
+      resendCooldownSec: 60,
+      roles: ['viewer', 'operator', 'admin'],
+    });
+    vi.spyOn(api, 'sendVerification').mockResolvedValue({
+      verificationId: 'ver-initial-1',
+      expiresIn: 300,
+      resendCooldownSec: 1,
+      maxAttempts: 5,
+      email: 'brevo.user@gmail.com',
+      phone: '',
+      emailDelivery: { status: 'sent', detail: 'Email sent to brevo.user@gmail.com via Brevo.' },
+      smsDelivery: { status: 'skipped', detail: 'No phone number provided.' },
+      localSandboxCode: null,
+    });
+    const resendSpy = vi.spyOn(api, 'resendVerification').mockResolvedValue({
+      verificationId: 'ver-resent-2',
+      expiresIn: 300,
+      resendCooldownSec: 60,
+      maxAttempts: 5,
+      email: 'brevo.user@gmail.com',
+      phone: '',
+      emailDelivery: { status: 'sent', detail: 'Email sent to brevo.user@gmail.com via Brevo.' },
+      smsDelivery: { status: 'skipped', detail: 'No phone number provided.' },
+      localSandboxCode: null,
+    });
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create CogniVex Account' })).toBeInTheDocument());
+
+    fireEvent.change(screen.getByPlaceholderText(/nanditha\.dev/i), { target: { value: 'BrevoTester' } });
+    fireEvent.change(screen.getByPlaceholderText('name@gmail.com'), { target: { value: 'brevo.user@gmail.com' } });
+    fireEvent.change(screen.getByPlaceholderText('At least 8 characters'), { target: { value: 'BrevoPass1' } });
+    fireEvent.change(screen.getByPlaceholderText('Re-enter password'), { target: { value: 'BrevoPass1' } });
+    fireEvent.change(screen.getByPlaceholderText('Enter the 6 characters shown above'), { target: { value: 'ABC234' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /Send Verification Code/i }));
+
+    const coolingBtn = await screen.findByRole('button', { name: /Resend OTP \(1s\)/i });
+    expect(coolingBtn).toBeDisabled();
+    expect(screen.getByText(/valid 5 min/i)).toBeInTheDocument();
+    expect(screen.getByText(/via Brevo\./i)).toBeInTheDocument();
+
+    const readyBtn = await screen.findByRole('button', { name: /^Resend OTP$/i }, { timeout: 2500 });
+    expect(readyBtn).toBeEnabled();
+    fireEvent.click(readyBtn);
+
+    await waitFor(() =>
+      expect(resendSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          verification_id: 'ver-initial-1',
+          username: 'BrevoTester',
+          email: 'brevo.user@gmail.com',
+        }),
+      ),
+    );
   });
 });

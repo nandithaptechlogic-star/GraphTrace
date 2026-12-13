@@ -316,6 +316,20 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  resendVerification: (payload: {
+    verification_id: string;
+    username: string;
+    email: string;
+    phone: string;
+    role: UserRole;
+    display_name?: string;
+    admin_invite_code?: string;
+  }) =>
+    requestJson<SendVerificationResponse>('/api/auth/resend-verification', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   registerAccount: async (payload: {
     verification_id: string;
     verification_code: string;

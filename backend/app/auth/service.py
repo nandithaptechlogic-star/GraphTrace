@@ -21,6 +21,15 @@ import jwt
 
 from app.config import Settings, get_settings
 
+
+class OtpCooldownError(ValueError):
+    """Raised when an OTP send or resend request arrives before the cooldown expires."""
+
+    def __init__(self, retry_after: int) -> None:
+        self.retry_after = max(1, int(retry_after))
+        super().__init__(f"Please wait {self.retry_after}s before requesting another verification code.")
+
+
 VALID_ROLES = ("viewer", "operator", "admin")
 
 ROLE_PERMISSIONS: Dict[str, List[str]] = {
@@ -185,9 +194,32 @@ class AuthStore:
                     phone TEXT NOT NULL,
                     role TEXT NOT NULL,
                     code_hash TEXT NOT NULL,
+                    salt TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL DEFAULT 0,
                     exp INTEGER NOT NULL,
                     attempts INTEGER NOT NULL DEFAULT 0,
-                    consumed INTEGER NOT NULL DEFAULT 0
+                    consumed INTEGER NOT NULL DEFAULT 0,
+                    used_reason TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
+            vc_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(verification_codes)").fetchall()
+            }
+            for col_name, col_def in (
+                ("salt", "TEXT NOT NULL DEFAULT ''"),
+                ("created_at", "INTEGER NOT NULL DEFAULT 0"),
+                ("used_reason", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col_name not in vc_cols:
+                    conn.execute(f"ALTER TABLE verification_codes ADD COLUMN {col_name} {col_def}")
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS otp_resend_cooldowns (
+                    contact_key TEXT PRIMARY KEY,
+                    last_sent_at INTEGER NOT NULL,
+                    verification_id TEXT NOT NULL
                 )
                 """
             )
@@ -370,29 +402,169 @@ class AuthStore:
             "role": role,
         }
 
+    def _hash_otp_secret(self, verification_id: str, otp: str, salt_hex: str) -> str:
+        if not salt_hex:
+            return self._hash_challenge_secret(verification_id, otp)
+        return hashlib.pbkdf2_hmac(
+            "sha256",
+            f"{verification_id}:{otp}".encode("utf-8"),
+            bytes.fromhex(salt_hex),
+            60_000,
+        ).hex()
+
+    @staticmethod
+    def _cooldown_keys(username: str, email: str, phone: str) -> List[str]:
+        keys: List[str] = []
+        if email:
+            keys.append(f"email:{email.strip().lower()}")
+        if phone:
+            digits = re.sub(r"\D", "", phone)
+            if digits:
+                keys.append(f"phone:{digits}")
+        if not keys and username:
+            keys.append(f"user:{username.strip().lower()}")
+        return keys
+
+    def _enforce_otp_cooldown(self, conn: sqlite3.Connection, keys: List[str], now: int) -> int:
+        cooldown_sec = int(self.settings.otp_resend_cooldown_sec)
+        if cooldown_sec <= 0 or not keys:
+            return cooldown_sec
+        placeholders = ",".join("?" for _ in keys)
+        rows = conn.execute(
+            f"SELECT last_sent_at FROM otp_resend_cooldowns WHERE contact_key IN ({placeholders})",
+            keys,
+        ).fetchall()
+        for r in rows:
+            elapsed = now - int(r["last_sent_at"])
+            if elapsed < cooldown_sec:
+                raise OtpCooldownError(cooldown_sec - elapsed)
+        return cooldown_sec
+
+    def _issue_verification_locked(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        username: str,
+        email: str,
+        phone: str,
+        role: str,
+        now: int,
+        ttl_sec: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        eff_ttl = int(ttl_sec if ttl_sec is not None else self.settings.otp_ttl_sec)
+        cooldown_keys = self._cooldown_keys(username, email, phone)
+        cooldown_sec = self._enforce_otp_cooldown(conn, cooldown_keys, now)
+
+        vid = uuid.uuid4().hex
+        otp = f"{secrets.randbelow(1_000_000):06d}"
+        salt_hex = secrets.token_hex(16)
+        code_hash = self._hash_otp_secret(vid, otp, salt_hex)
+
+        # Clean up only stale entries past expiry so recent consumed/verified rows retain one-time auditability.
+        conn.execute("DELETE FROM verification_codes WHERE exp < ?", (now - 3600,))
+        conn.execute(
+            "DELETE FROM otp_resend_cooldowns WHERE last_sent_at < ?",
+            (now - max(cooldown_sec, 60) * 10,),
+        )
+        conn.execute(
+            """
+            INSERT INTO verification_codes (id, username, email, phone, role, code_hash, salt, created_at, exp, attempts, consumed, used_reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '')
+            """,
+            (vid, username, email, phone, role, code_hash, salt_hex, now, now + eff_ttl),
+        )
+        for key in cooldown_keys:
+            conn.execute(
+                """
+                INSERT INTO otp_resend_cooldowns (contact_key, last_sent_at, verification_id)
+                VALUES (?, ?, ?)
+                ON CONFLICT(contact_key) DO UPDATE SET last_sent_at = excluded.last_sent_at, verification_id = excluded.verification_id
+                """,
+                (key, now, vid),
+            )
+        conn.commit()
+        return {"verificationId": vid, "code": otp, "expiresIn": eff_ttl, "resendCooldownSec": cooldown_sec}
+
     def create_verification_code(
         self,
         username: str,
         email: str,
         phone: str,
         role: str,
-        ttl_sec: int = 600,
+        ttl_sec: Optional[int] = None,
     ) -> Dict[str, Any]:
         now = int(time.time())
-        vid = uuid.uuid4().hex
-        otp = f"{secrets.randbelow(1_000_000):06d}"
-        code_hash = self._hash_challenge_secret(vid, otp)
         with self._lock, self._connect() as conn:
-            conn.execute("DELETE FROM verification_codes WHERE exp < ? OR consumed = 1", (now,))
+            return self._issue_verification_locked(
+                conn,
+                username=username,
+                email=email,
+                phone=phone,
+                role=role,
+                now=now,
+                ttl_sec=ttl_sec,
+            )
+
+    def resend_verification_code(
+        self,
+        previous_verification_id: str,
+        username: str,
+        email: str,
+        phone: str,
+        role: str,
+        ttl_sec: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        prev_id = (previous_verification_id or "").strip()
+        if not prev_id:
+            raise ValueError("Missing verification session ID. Submit the signup form to request a code.")
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            prev = conn.execute("SELECT * FROM verification_codes WHERE id = ?", (prev_id,)).fetchone()
+            if not prev:
+                raise ValueError("Verification session not found. Submit the signup form again.")
+            if prev["username"] != username or prev["email"] != email or prev["phone"] != phone or prev["role"] != role:
+                raise ValueError("Account details changed after requesting the code. Return to form and submit again.")
+            if bool(prev["consumed"]) and prev["used_reason"] == "verified":
+                raise ValueError("This verification session was already completed.")
+
+            issued = self._issue_verification_locked(
+                conn,
+                username=username,
+                email=email,
+                phone=phone,
+                role=role,
+                now=now,
+                ttl_sec=ttl_sec,
+            )
             conn.execute(
-                """
-                INSERT INTO verification_codes (id, username, email, phone, role, code_hash, exp, attempts, consumed)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)
-                """,
-                (vid, username, email, phone, role, code_hash, now + ttl_sec),
+                "UPDATE verification_codes SET consumed = 1, used_reason = 'superseded' WHERE id = ? AND consumed = 0",
+                (prev_id,),
             )
             conn.commit()
-        return {"verificationId": vid, "code": otp, "expiresIn": ttl_sec}
+            return issued
+
+    def rollback_failed_verification(
+        self,
+        verification_id: str,
+        username: str,
+        email: str,
+        phone: str,
+    ) -> None:
+        vid = (verification_id or "").strip()
+        keys = self._cooldown_keys(username, email, phone)
+        with self._lock, self._connect() as conn:
+            if vid:
+                conn.execute(
+                    "UPDATE verification_codes SET consumed = 1, used_reason = 'delivery_failed' WHERE id = ? AND consumed = 0",
+                    (vid,),
+                )
+            if keys:
+                placeholders = ",".join("?" for _ in keys)
+                conn.execute(
+                    f"DELETE FROM otp_resend_cooldowns WHERE contact_key IN ({placeholders}) AND verification_id = ?",
+                    [*keys, vid],
+                )
+            conn.commit()
 
     def verify_and_consume_code(
         self,
@@ -407,27 +579,54 @@ class AuthStore:
         if not vid or not otp:
             raise ValueError("Enter the 6-digit verification code sent to complete registration.")
         now = int(time.time())
+        max_attempts = int(self.settings.otp_max_attempts)
+        ttl_minutes = max(1, round(int(self.settings.otp_ttl_sec) / 60))
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM verification_codes WHERE id = ?", (vid,)).fetchone()
-            if not row or bool(row["consumed"]):
-                raise ValueError("Verification session expired or was already used. Request a new verification code.")
+            if not row:
+                raise ValueError("Verification session not found or expired. Request a new verification code.")
+            if bool(row["consumed"]):
+                reason = row["used_reason"] if "used_reason" in row.keys() else ""
+                if reason == "verified":
+                    raise ValueError("This verification code has already been used. Request a new verification code.")
+                if reason == "max_attempts":
+                    raise ValueError(
+                        f"Maximum incorrect attempts ({max_attempts}) reached. Request a new verification code."
+                    )
+                if reason == "expired":
+                    raise ValueError(
+                        f"Verification code expired after {ttl_minutes} minutes. Request a new verification code."
+                    )
+                raise ValueError("Verification session expired or was invalidated. Request a new verification code.")
             if int(row["exp"]) < now:
-                conn.execute("UPDATE verification_codes SET consumed = 1 WHERE id = ?", (vid,))
+                conn.execute(
+                    "UPDATE verification_codes SET consumed = 1, used_reason = 'expired' WHERE id = ?",
+                    (vid,),
+                )
                 conn.commit()
-                raise ValueError("Verification code expired after 10 minutes. Request a new code.")
+                raise ValueError(f"Verification code expired after {ttl_minutes} minutes. Request a new code.")
             if row["username"] != username or row["email"] != email or row["phone"] != phone:
                 raise ValueError("Account details changed after requesting the verification code. Send a new code.")
             attempts = int(row["attempts"]) + 1
-            candidate = self._hash_challenge_secret(vid, otp)
+            salt_hex = row["salt"] if "salt" in row.keys() else ""
+            candidate = self._hash_otp_secret(vid, otp, salt_hex)
             if not hmac.compare_digest(row["code_hash"], candidate):
-                if attempts >= 5:
-                    conn.execute("UPDATE verification_codes SET attempts = ?, consumed = 1 WHERE id = ?", (attempts, vid))
+                if attempts >= max_attempts:
+                    conn.execute(
+                        "UPDATE verification_codes SET attempts = ?, consumed = 1, used_reason = 'max_attempts' WHERE id = ?",
+                        (attempts, vid),
+                    )
                     conn.commit()
-                    raise ValueError("Too many incorrect verification attempts. Request a new verification code.")
+                    raise ValueError(
+                        f"Maximum incorrect attempts ({max_attempts}) reached. Request a new verification code."
+                    )
                 conn.execute("UPDATE verification_codes SET attempts = ? WHERE id = ?", (attempts, vid))
                 conn.commit()
-                raise ValueError(f"Invalid verification code ({5 - attempts} attempt(s) remaining).")
-            conn.execute("UPDATE verification_codes SET consumed = 1 WHERE id = ?", (vid,))
+                raise ValueError(f"Invalid verification code ({max_attempts - attempts} attempt(s) remaining).")
+            conn.execute(
+                "UPDATE verification_codes SET attempts = ?, consumed = 1, used_reason = 'verified' WHERE id = ?",
+                (attempts, vid),
+            )
             conn.commit()
 
     def create_user(
