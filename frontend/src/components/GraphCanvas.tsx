@@ -1111,8 +1111,11 @@ export function GraphCanvas({
           </button>
         </div>
         {showMinimap && nodes.length > 0 && (
-          <div className="cy-minimap-box" data-testid="graph-minimap">
-            <div className="cy-minimap-label">Minimap</div>
+          <div
+            className="cy-minimap-box"
+            data-testid="graph-minimap"
+            title="Overview minimap — click to pan"
+          >
             <canvas
               ref={minimapRef}
               width={164}

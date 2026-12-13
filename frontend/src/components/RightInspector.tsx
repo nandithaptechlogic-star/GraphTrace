@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Activity, Bot, FileCode2, GitFork, Info, Mic, MicOff, Sparkles } from 'lucide-react';
+import { Activity, Bot, FileCode2, GitFork, Info, Mic, MicOff, Sparkles, X } from 'lucide-react';
 import type { AIQueryResponse, GraphStats, ImpactResponse, NodeDetails } from '../types/graph';
 
 export type InspectorTab = 'inspect' | 'impact' | 'ai';
@@ -28,6 +28,7 @@ interface RightInspectorProps {
   systemFilter?: string;
   voiceListening?: boolean;
   onToggleVoice?: () => void;
+  onClose?: () => void;
 }
 
 export function RightInspector({
@@ -54,6 +55,7 @@ export function RightInspector({
   systemFilter = '',
   voiceListening = false,
   onToggleVoice,
+  onClose,
 }: RightInspectorProps) {
   const node = details?.node;
   const props = node?.properties ?? {};
@@ -95,29 +97,46 @@ export function RightInspector({
   }, [availablePrograms, node, stats, systemFilter]);
 
   return (
-    <aside className="inspector-rail">
-      <div className="tab-bar">
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'inspect' ? 'active' : ''}`}
-          onClick={() => onTabChange('inspect')}
-        >
-          <Info size={14} /> Details
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'impact' ? 'active' : ''}`}
-          onClick={() => onTabChange('impact')}
-        >
-          <Activity size={14} /> Impact
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'ai' ? 'active' : ''}`}
-          onClick={() => onTabChange('ai')}
-        >
-          <Bot size={14} /> AI Insights
-        </button>
+    <aside className="inspector-rail inspector-popover">
+      <div className="inspector-popover-head">
+        <div className="tab-bar">
+          <button
+            type="button"
+            title="Node details & source provenance"
+            className={`tab-btn ${activeTab === 'inspect' ? 'active' : ''}`}
+            onClick={() => onTabChange('inspect')}
+          >
+            <Info size={13} /> <span>Details</span>
+          </button>
+          <button
+            type="button"
+            title="Upstream & downstream change impact"
+            className={`tab-btn ${activeTab === 'impact' ? 'active' : ''}`}
+            onClick={() => onTabChange('impact')}
+          >
+            <Activity size={13} /> <span>Impact</span>
+          </button>
+          <button
+            type="button"
+            aria-label="AI Insights"
+            title="AI Insights & grounded graph queries"
+            className={`tab-btn ${activeTab === 'ai' ? 'active' : ''}`}
+            onClick={() => onTabChange('ai')}
+          >
+            <Bot size={13} /> <span>Ask</span>
+          </button>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            className="hud-icon-btn"
+            aria-label="Close inspector"
+            title="Close panel"
+            onClick={onClose}
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
 
       <div className="inspector-body">
@@ -369,8 +388,8 @@ export function RightInspector({
         {activeTab === 'ai' && (
           <div className="stack-md">
             <div className="kv-card">
-              <div className="kv-title">
-                <Sparkles size={14} /> Grounded Natural-Language Query
+              <div className="kv-title" title="Grounded natural-language graph query">
+                <Sparkles size={13} /> Query
               </div>
               <form
                 onSubmit={(e) => {
@@ -381,13 +400,19 @@ export function RightInspector({
               >
                 <textarea
                   rows={3}
-                  placeholder={`Ask in plain English (${dynamicPrompts[0]})`}
+                  placeholder={`Ask about the graph (${dynamicPrompts[0]})`}
                   value={aiQuestion}
                   onChange={(e) => onAiQuestionChange(e.target.value)}
                 />
                 <div className="action-row" style={{ justifyContent: 'space-between' }}>
-                  <button type="submit" className="btn-primary-sm" style={{ flex: 1 }} disabled={aiLoading || !aiQuestion.trim()}>
-                    {aiLoading ? 'Querying Graph & AI...' : 'Ask CogniVex AI'}
+                  <button
+                    type="submit"
+                    className="btn-primary-sm"
+                    style={{ flex: 1 }}
+                    title="Ask CogniVex AI"
+                    disabled={aiLoading || !aiQuestion.trim()}
+                  >
+                    {aiLoading ? 'Querying...' : 'Run Query'}
                   </button>
                   {onToggleVoice && (
                     <button

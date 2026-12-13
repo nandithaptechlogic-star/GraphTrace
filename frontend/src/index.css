@@ -220,12 +220,8 @@ textarea:focus {
 .workspace-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 248px 1fr 332px;
+  grid-template-columns: 244px 1fr;
   min-height: 0;
-}
-
-.workspace-grid.inspector-collapsed {
-  grid-template-columns: 248px 1fr;
 }
 
 .sidebar-rail,
@@ -654,7 +650,7 @@ textarea:focus-visible {
 .cy-hover-tooltip {
   position: absolute;
   top: 12px;
-  right: 12px;
+  left: 12px;
   z-index: 9;
   max-width: 300px;
   padding: 7px 10px;
@@ -791,25 +787,67 @@ textarea:focus-visible {
   font-style: italic;
 }
 
+.inspector-launcher {
+  position: absolute;
+  top: 76px;
+  right: 12px;
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--hud-bg);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(2, 6, 23, 0.14);
+}
+
+.inspector-popover {
+  position: absolute;
+  top: 76px;
+  right: 12px;
+  bottom: 12px;
+  width: 356px;
+  max-width: calc(100% - 24px);
+  z-index: 18;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.inspector-popover-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 10px 0;
+}
+
 .tab-bar {
+  flex: 1;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  padding: 4px;
-  margin: 10px 12px 0;
+  gap: 3px;
+  padding: 3px;
+  margin: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-alt);
 }
 
 .tab-btn {
-  padding: 7px 8px;
+  padding: 6px 8px;
   border: none;
   background: transparent;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--muted);
   display: flex;
   align-items: center;
@@ -1405,9 +1443,6 @@ button:disabled {
     flex-wrap: wrap;
   }
   .workspace-grid {
-    grid-template-columns: 224px 1fr 296px;
-  }
-  .workspace-grid.inspector-collapsed {
     grid-template-columns: 224px 1fr;
   }
 }
@@ -1424,9 +1459,22 @@ button:disabled {
     flex: 1 1 100%;
     max-width: 100%;
   }
-  .workspace-grid,
-  .workspace-grid.inspector-collapsed {
+  .workspace-grid {
     grid-template-columns: 1fr;
+  }
+  .inspector-launcher {
+    top: auto;
+    bottom: 58px;
+    right: 12px;
+  }
+  .inspector-popover {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    box-shadow: none;
   }
   .two-col {
     grid-template-columns: 1fr;

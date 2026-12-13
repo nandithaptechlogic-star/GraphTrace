@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Database, Lock, Mic, MicOff, Moon, Shield, Sparkles, Sun, UploadCloud, Users } from 'lucide-react';
+import {
+  Activity,
+  Bot,
+  Database,
+  Info,
+  Lock,
+  Mic,
+  MicOff,
+  Moon,
+  Shield,
+  Sparkles,
+  Sun,
+  UploadCloud,
+  Users,
+} from 'lucide-react';
 import { api, getAuthToken, registerUnauthorizedHandler, setAuthToken } from './api/client';
 import { AdminModal } from './components/AdminModal';
 import { AuthModal } from './components/AuthModal';
@@ -129,7 +143,7 @@ export default function App() {
   const [searchStatus, setSearchStatus] = useState<'idle' | 'empty' | 'no_match' | 'results'>('idle');
 
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('inspect');
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [ingestOpen, setIngestOpen] = useState(false);
 
   const [impactDirection, setImpactDirection] = useState<'upstream' | 'downstream' | 'both'>('both');
@@ -376,6 +390,7 @@ export default function App() {
     }
     const reqId = ++detailsReqRef.current;
     setSelectedId(nodeId);
+    setInspectorOpen(true);
     setDetailsLoading(true);
     try {
       const det = await api.nodeDetails(nodeId);
@@ -499,11 +514,13 @@ export default function App() {
 
   const handlePickSearchResult = async (node: GraphNode) => {
     setInspectorTab('inspect');
+    setInspectorOpen(true);
     await handleExpandNode(node.id);
   };
 
   const handleRunImpact = async (nodeId: string) => {
     const reqId = ++impactReqRef.current;
+    setInspectorOpen(true);
     setImpactLoading(true);
     setGraphError(null);
     setAiResponse(null);
@@ -647,7 +664,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand-block">
+        <div className="brand-block" title="CogniVex — Enterprise Knowledge Graph Explorer">
           <div className="brand-mark" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
               <path d="M5 14L10 5L15 14" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
@@ -657,10 +674,7 @@ export default function App() {
               <circle cx="15" cy="14" r="2.2" fill="currentColor" />
             </svg>
           </div>
-          <div>
-            <div className="brand-title">CogniVex</div>
-            <div className="brand-sub">Knowledge Graph Explorer</div>
-          </div>
+          <div className="brand-title">CogniVex</div>
         </div>
 
         <form
@@ -672,7 +686,7 @@ export default function App() {
         >
           <input
             type="text"
-            placeholder="Ask in plain English (e.g. Which programs depend on AUDITLOG?)"
+            placeholder="Ask in plain English..."
             value={aiQuestion}
             onChange={(e) => setAiQuestion(e.target.value)}
             disabled={!currentUser}
@@ -681,14 +695,20 @@ export default function App() {
             type="button"
             className={`btn-voice-sm ${voiceListening ? 'listening' : ''}`}
             aria-label={voiceListening ? 'Stop voice input' : 'Start voice input'}
-            title={voiceListening ? 'Stop listening' : 'Speak natural-language query'}
+            title={voiceListening ? 'Stop listening' : 'Voice query'}
             disabled={!currentUser}
             onClick={toggleVoiceInput}
           >
             {voiceListening ? <MicOff size={14} /> : <Mic size={14} />}
           </button>
-          <button type="submit" className="btn-primary-sm" disabled={!currentUser || aiLoading || !aiQuestion.trim()}>
-            <Sparkles size={14} /> {aiLoading ? 'Asking...' : 'Ask AI'}
+          <button
+            type="submit"
+            className="btn-primary-sm"
+            aria-label="Ask AI"
+            title="Ask AI"
+            disabled={!currentUser || aiLoading || !aiQuestion.trim()}
+          >
+            <Sparkles size={14} /> <span>{aiLoading ? 'Asking...' : 'Ask'}</span>
           </button>
         </form>
 
@@ -744,7 +764,7 @@ export default function App() {
       {graphError && <div className="error-box" style={{ borderRadius: 0 }}>{graphError}</div>}
       {voiceError && <div className="warn-box" style={{ borderRadius: 0 }}>{voiceError}</div>}
 
-      <div className={`workspace-grid ${inspectorOpen ? '' : 'inspector-collapsed'}`}>
+      <div className="workspace-grid">
         <SidebarControls
           level={level}
           onLevelChange={(lvl) => {
@@ -862,6 +882,7 @@ export default function App() {
               setExpandState(null);
               expandSnapshotsRef.current = [];
               setExpandedNodeIds(new Set());
+              setInspectorOpen(false);
               setLayoutMode('fcose');
               setActiveNodeTypes(new Set(DEFAULT_NODE_TYPES));
               setActiveRelTypes(new Set(DEFAULT_REL_TYPES));
@@ -915,49 +936,89 @@ export default function App() {
               <div className="empty-card">Loading knowledge graph from Neo4j...</div>
             </div>
           )}
-        </main>
 
-        {inspectorOpen && (
-          <RightInspector
-            activeTab={inspectorTab}
-            onTabChange={(tab) => {
-              setInspectorOpen(true);
-              setInspectorTab(tab);
-            }}
-            details={details}
-            detailsLoading={detailsLoading}
-            onNavigateNode={(id) => {
-              setInspectorOpen(true);
-              setInspectorTab('inspect');
-              if (rawNodes.some((n) => n.id === id)) {
-                void handleSelectNode(id);
-              } else {
-                void handleExpandNode(id);
-              }
-            }}
-            onExpandNode={(id) => void handleExpandNode(id)}
-            impactDirection={impactDirection}
-            impactDepth={impactDepth}
-            onImpactDirectionChange={setImpactDirection}
-            onImpactDepthChange={setImpactDepth}
-            onRunImpact={(id) => {
-              setInspectorOpen(true);
-              void handleRunImpact(id);
-            }}
-            impactData={impactData}
-            impactLoading={impactLoading}
-            aiQuestion={aiQuestion}
-            onAiQuestionChange={setAiQuestion}
-            onAskAi={() => void handleAskAi()}
-            aiResponse={aiResponse}
-            aiLoading={aiLoading}
-            stats={stats}
-            availablePrograms={availablePrograms}
-            systemFilter={systemFilter}
-            voiceListening={voiceListening}
-            onToggleVoice={toggleVoiceInput}
-          />
-        )}
+          {!inspectorOpen && currentUser && (
+            <div className="inspector-launcher" role="toolbar" aria-label="Inspector popup tabs">
+              <button
+                type="button"
+                className="tab-btn"
+                title="Open node details"
+                onClick={() => {
+                  setInspectorTab('inspect');
+                  setInspectorOpen(true);
+                }}
+              >
+                <Info size={13} /> <span>Details</span>
+              </button>
+              <button
+                type="button"
+                className="tab-btn"
+                title="Open dependency impact"
+                onClick={() => {
+                  setInspectorTab('impact');
+                  setInspectorOpen(true);
+                }}
+              >
+                <Activity size={13} /> <span>Impact</span>
+              </button>
+              <button
+                type="button"
+                className="tab-btn"
+                aria-label="AI Insights"
+                title="AI Insights & grounded queries"
+                onClick={() => {
+                  setInspectorTab('ai');
+                  setInspectorOpen(true);
+                }}
+              >
+                <Bot size={13} /> <span>Ask</span>
+              </button>
+            </div>
+          )}
+
+          {inspectorOpen && (
+            <RightInspector
+              activeTab={inspectorTab}
+              onTabChange={(tab) => {
+                setInspectorOpen(true);
+                setInspectorTab(tab);
+              }}
+              details={details}
+              detailsLoading={detailsLoading}
+              onNavigateNode={(id) => {
+                setInspectorOpen(true);
+                setInspectorTab('inspect');
+                if (rawNodes.some((n) => n.id === id)) {
+                  void handleSelectNode(id);
+                } else {
+                  void handleExpandNode(id);
+                }
+              }}
+              onExpandNode={(id) => void handleExpandNode(id)}
+              impactDirection={impactDirection}
+              impactDepth={impactDepth}
+              onImpactDirectionChange={setImpactDirection}
+              onImpactDepthChange={setImpactDepth}
+              onRunImpact={(id) => {
+                setInspectorOpen(true);
+                void handleRunImpact(id);
+              }}
+              impactData={impactData}
+              impactLoading={impactLoading}
+              aiQuestion={aiQuestion}
+              onAiQuestionChange={setAiQuestion}
+              onAskAi={() => void handleAskAi()}
+              aiResponse={aiResponse}
+              aiLoading={aiLoading}
+              stats={stats}
+              availablePrograms={availablePrograms}
+              systemFilter={systemFilter}
+              voiceListening={voiceListening}
+              onToggleVoice={toggleVoiceInput}
+              onClose={() => setInspectorOpen(false)}
+            />
+          )}
+        </main>
       </div>
 
       <IngestModal

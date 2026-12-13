@@ -84,8 +84,8 @@ export function SidebarControls({
   return (
     <aside className="sidebar-rail">
       <section className="panel-card">
-        <div className="panel-title">
-          <Layers size={15} /> Progressive Abstraction
+        <div className="panel-title" title="Progressive abstraction layers">
+          <Layers size={14} /> Layers
         </div>
         <div className="level-list">
           {buildLevels(stats).map((l) => (
@@ -141,8 +141,8 @@ export function SidebarControls({
       </section>
 
       <section className="panel-card">
-        <div className="panel-title">
-          <Search size={15} /> Smart Entity Search
+        <div className="panel-title" title="Smart entity search">
+          <Search size={14} /> Search
         </div>
         <form
           onSubmit={(e) => {
@@ -186,8 +186,11 @@ export function SidebarControls({
       </section>
 
       <section className="panel-card">
-        <div className="panel-title">
-          <Filter size={15} /> Filters {stats ? `(${stats.totalNodes} nodes)` : ''}
+        <div
+          className="panel-title"
+          title={stats ? `Filter entity and relationship types (${stats.totalNodes} nodes)` : 'Filter entity and relationship types'}
+        >
+          <Filter size={14} /> Filters
         </div>
         <div className="chip-group-label">Entity Types</div>
         <div className="entity-filter-grid">
