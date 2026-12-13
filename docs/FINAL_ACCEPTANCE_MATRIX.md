@@ -82,3 +82,18 @@
 | **05 AI-powered insights** | Slide 3 (`06 AI Explanations`), Slide 4 (`schema-aware + RBAC`), Slide 5 | Grounded evidence serialization + `Provider:` badge + deterministic fallback + mutation guard | **PASS** (`ollama:qwen2.5-coder:7b` + deterministic fallback verified) |
 | **06 Visual impact analysis** | Slide 2 (`Developer`), Slide 3 (`07 Impact Analysis`), Slide 5 | `impact.py` BFS (1–5 hops, upstream/downstream/both, cycle detection, `truncated` banner, disclaimer) | **PASS** (`test_day5_impact.py`, live browser `ACCTMGR` / `AUDITLOG`) |
 | **07 Live Neo4j integration** | Slide 3 (`03 Live Neo4j Integration`), Slide 4 & 6 (`Neo4j + Cypher`) | `neo4j_client.py` (`READ_ACCESS`/`WRITE_ACCESS`), 13 constraints, live connection modal, ProLeap + SQL DDL ingestion | **PASS** (`29/29` pytest, live Bolt `7687`, live `jiuweigui/cobol` GitHub clone + custom ZIP) |
+
+---
+
+## Final Complete Implementation, Remediation & Verification Acceptance (Parts A–H, 2026-12-13)
+
+| Area | Criterion | Evidence | Status |
+|---|---|---|---|
+| **Part A (#1)** | Multi-project COBOL IDs, EXEC SQL & delete isolation | `test_phase1_cobol_project_isolation.py` (2/2) | **PASS** |
+| **Part B (#2–#3)** | JWT RBAC (`viewer`/`operator`/`admin`), user CRUD & `cognivex_reader` read isolation | `test_rbac_and_security.py` (5/5), `App.test.tsx`, live browser | **PASS** |
+| **Part C (#4–#8)** | Server filtering, keyset cursor pagination, full-text index (`cognivex_entity_ft`), whole-project grouping, Cytoscape theme stability, bounded async jobs (1,050-file ZIP) | `test_part_c_large_graph_and_jobs.py` (2/2), live browser | **PASS** |
+| **Part D (#9–#13)** | TS Compiler API AST (`ts_ast_exporter.mjs`), `tree-sitter-rust`, Python alias resolution, `sqlglot` DDL (FK/view/CTE/trigger/pg_dump), COBOL dialect diagnostics | `test_part_d_semantic_parsers.py` (5/5), `test_stage4_5_ingestion.py` (7/7) | **PASS** |
+| **Part E (#14–#17)** | Source-aware abstraction labels, dynamic AI prompt chips, file-picker alignment, Web Speech mic input | `App.test.tsx` (12/12), live browser | **PASS** |
+| **Part F (#18–#19)** | Hybrid allowlisted intent planner, 25-row AI evidence disclosure, Ollama live/fallback, Gemini/OpenAI HTTP tests | `test_part_f_ai_providers.py` (2/2), `test_day4_ai_pipeline.py` (7/7) | **PASS** *(live hosted keys unset)* |
+| **Part G–H** | Full backend `pytest` (`49/49`), Vitest (`14/14`), `tsc -b && vite build`, live Chromium Desktop (`1440×900`) / Tablet (`1024×768`) / Mobile (`390×844` after overflow fix) + Dark/Light + JSON/CSV/PNG/SVG exports | `task-2915` (`49/49`), `task-2932` (`14/14`), Chromium `0` console errors / `0` failed requests | **PASS** |
+| **External Host Blockers** | Docker container build/up (`docker` missing); live Gemini/OpenAI API calls (keys unset); live private GitHub PAT clone (no PAT); Rust `cargo` cross-crate analysis (`cargo` missing) | Verified locally via config inspection & mocked tests where supported | **NOT VERIFIED / BLOCKED** |

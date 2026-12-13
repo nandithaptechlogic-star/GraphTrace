@@ -14,7 +14,7 @@ COPY frontend/ ./
 RUN npm run build
 
 FROM python:3.12-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends openjdk-21-jre-headless && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-21-jre-headless git nodejs && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
 COPY backend/requirements.txt ./backend/requirements.txt
@@ -24,6 +24,7 @@ COPY backend ./backend
 COPY samples ./samples
 COPY --from=parser-build /build/parser/target/cognivex-cobol-parser.jar ./parser/target/cognivex-cobol-parser.jar
 COPY --from=frontend-build /build/frontend/dist ./frontend/dist
+COPY --from=frontend-build /build/frontend/node_modules/typescript ./frontend/node_modules/typescript
 
 ENV APP_ENV=production
 ENV APP_PORT=8000

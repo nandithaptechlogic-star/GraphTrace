@@ -578,11 +578,12 @@ def _extract_view_deps_via_sqlglot(
         return None
     if not isinstance(tree, sg_exp.Create) or not tree.expression:
         return None
+    cte_names = {_clean_ident(c.alias_or_name) for c in tree.find_all(sg_exp.CTE) if c.alias_or_name}
     deps: List[Dict[str, str]] = []
     seen = set()
     for tbl in tree.expression.find_all(sg_exp.Table):
         tname = _clean_ident(tbl.name)
-        if not tname:
+        if not tname or (not tbl.db and tname in cte_names):
             continue
         tschema = _clean_ident(tbl.db) if tbl.db else default_schema
         tqname = f"{tschema}.{tname}"

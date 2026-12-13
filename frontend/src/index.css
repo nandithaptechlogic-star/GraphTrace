@@ -1117,7 +1117,10 @@ button:disabled {
     max-width: 100%;
   }
   .topbar-actions {
+    order: 2;
+    flex: 1 1 100%;
     flex-wrap: wrap;
+    max-width: 100%;
     gap: 6px;
   }
   .workspace-grid {
