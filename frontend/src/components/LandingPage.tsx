@@ -13,6 +13,7 @@ interface LandingPageProps {
 }
 
 type SpecimenMode = 'calls' | 'io' | 'impact';
+type CapabilityKey = 'cobol' | 'sql' | 'polyglot' | 'query';
 
 interface SpecimenNode {
   id: string;
@@ -31,9 +32,9 @@ const SPECIMEN_NODES: SpecimenNode[] = [
     id: 'ACCTMGR',
     label: 'ACCTMGR',
     kind: 'Program',
-    x: 68,
+    x: 78,
     y: 78,
-    color: '#6366f1',
+    color: '#818cf8',
     file: 'ACCTMGR.cbl:48',
     upstream: [],
     downstream: ['RATECALC', 'AUDITLOG', 'LOAN_RATES'],
@@ -42,20 +43,20 @@ const SPECIMEN_NODES: SpecimenNode[] = [
     id: 'BATCHSET',
     label: 'BATCHSET',
     kind: 'Program',
-    x: 68,
+    x: 78,
     y: 186,
-    color: '#6366f1',
+    color: '#818cf8',
     file: 'BATCHSET.cbl:72',
     upstream: [],
-    downstream: ['AUDITLOG', 'DAILYTXN.DAT'],
+    downstream: ['AUDITLOG', 'AUDITLOG.DAT'],
   },
   {
     id: 'RATECALC',
     label: 'RATECALC',
     kind: 'Program',
-    x: 274,
+    x: 280,
     y: 78,
-    color: '#10b981',
+    color: '#34d399',
     file: 'RATECALC.cbl:112',
     upstream: ['ACCTMGR'],
     downstream: ['LOAN_RATES', 'AUDITLOG'],
@@ -64,9 +65,9 @@ const SPECIMEN_NODES: SpecimenNode[] = [
     id: 'AUDITLOG',
     label: 'AUDITLOG',
     kind: 'Program',
-    x: 274,
+    x: 280,
     y: 186,
-    color: '#10b981',
+    color: '#34d399',
     file: 'AUDITLOG.cbl:31',
     upstream: ['ACCTMGR', 'BATCHSET', 'RATECALC'],
     downstream: ['AUDITLOG.DAT'],
@@ -75,9 +76,9 @@ const SPECIMEN_NODES: SpecimenNode[] = [
     id: 'LOAN_RATES',
     label: 'LOAN_RATES',
     kind: 'Table',
-    x: 472,
+    x: 478,
     y: 78,
-    color: '#f59e0b',
+    color: '#fbbf24',
     file: 'BANKING_SCHEMA.sql:14',
     upstream: ['RATECALC', 'ACCTMGR'],
     downstream: [],
@@ -86,9 +87,9 @@ const SPECIMEN_NODES: SpecimenNode[] = [
     id: 'AUDITLOG.DAT',
     label: 'AUDITLOG.DAT',
     kind: 'File',
-    x: 472,
+    x: 478,
     y: 186,
-    color: '#0d9488',
+    color: '#2dd4bf',
     file: 'AUDITLOG.cbl:19',
     upstream: ['AUDITLOG'],
     downstream: [],
@@ -96,12 +97,64 @@ const SPECIMEN_NODES: SpecimenNode[] = [
 ];
 
 const SPECIMEN_EDGES = [
-  { from: 'ACCTMGR', to: 'RATECALC', type: 'CALLS', category: 'calls' },
-  { from: 'ACCTMGR', to: 'AUDITLOG', type: 'CALLS', category: 'calls' },
-  { from: 'BATCHSET', to: 'AUDITLOG', type: 'CALLS', category: 'calls' },
-  { from: 'RATECALC', to: 'AUDITLOG', type: 'CALLS', category: 'calls' },
-  { from: 'RATECALC', to: 'LOAN_RATES', type: 'READS', category: 'io' },
-  { from: 'AUDITLOG', to: 'AUDITLOG.DAT', type: 'WRITES', category: 'io' },
+  { from: 'ACCTMGR', to: 'RATECALC', type: 'CALLS', category: 'calls', offsetX: 0, offsetY: -16 },
+  { from: 'ACCTMGR', to: 'AUDITLOG', type: 'CALLS', category: 'calls', offsetX: -12, offsetY: 10 },
+  { from: 'BATCHSET', to: 'AUDITLOG', type: 'CALLS', category: 'calls', offsetX: 0, offsetY: 16 },
+  { from: 'RATECALC', to: 'AUDITLOG', type: 'CALLS', category: 'calls', offsetX: 34, offsetY: 0 },
+  { from: 'RATECALC', to: 'LOAN_RATES', type: 'READS', category: 'io', offsetX: 0, offsetY: -16 },
+  { from: 'AUDITLOG', to: 'AUDITLOG.DAT', type: 'WRITES', category: 'io', offsetX: 0, offsetY: 16 },
+];
+
+const CAPABILITY_TABS: Array<{
+  key: CapabilityKey;
+  tab: string;
+  heading: string;
+  body: string;
+  sourceLabel: string;
+  engineBadge: string;
+  code: string;
+  relations: string[];
+}> = [
+  {
+    key: 'cobol',
+    tab: 'COBOL & Copybooks',
+    heading: 'Exact COBOL semantics preserved.',
+    body: 'ProLeap parses programs, sections, paragraphs, PERFORM THRU ranges, dynamic CALL targets, and copybook-expanded line numbers without false flattening.',
+    sourceLabel: 'RATECALC.cbl · Lines 112–124',
+    engineBadge: 'ProLeap AST',
+    code: `0112  PERFORM 200-COMPUTE-APR THRU 299-EXIT\n0118  EXEC SQL SELECT RATE INTO :WS-RATE FROM LOAN_RATES\n0124  CALL 'AUDITLOG' USING WS-AUDIT-REC`,
+    relations: ['RATECALC PERFORMS 200-COMPUTE-APR', 'RATECALC READS LOAN_RATES', 'RATECALC CALLS AUDITLOG'],
+  },
+  {
+    key: 'sql',
+    tab: 'SQL & MariaDB',
+    heading: 'Schema-qualified tables, keys, and triggers.',
+    body: 'sqlglot parses CREATE TABLE, ALTER TABLE foreign keys, views, stored procedures, and triggers, while live MariaDB introspection reads metadata safely.',
+    sourceLabel: 'BANKING_SCHEMA.sql · Schema PUBLIC',
+    engineBadge: 'sqlglot DDL',
+    code: `CREATE TABLE LOAN_RATES (\n  RATE_CODE CHAR(4) PRIMARY KEY,\n  BASE_APR DECIMAL(5,3) NOT NULL\n);`,
+    relations: ['LOAN_RATES HAS_COLUMN RATE_CODE', 'LOAN_RATES HAS_COLUMN BASE_APR', 'EXEC SQL REFERENCES LOAN_RATES'],
+  },
+  {
+    key: 'polyglot',
+    tab: 'TS / Python / Rust',
+    heading: 'Multi-language AST extraction in one graph.',
+    body: 'TypeScript Compiler API, tree-sitter-rust, and Python import alias resolution trace modules, classes, Express routes, and function calls cleanly.',
+    sourceLabel: 'invoiceController.js · Express Route',
+    engineBadge: 'TS Compiler API',
+    code: `router.route('/invoice/create')\n  .post(catchErrors(create));\nconst Invoice = mongoose.model('Invoice');`,
+    relations: ['router EXPOSES /invoice/create', 'create USES Invoice', 'module IMPORTS mongoose'],
+  },
+  {
+    key: 'query',
+    tab: 'Plain-English Query',
+    heading: 'Ask without writing Cypher.',
+    body: 'Questions route through validated read-only graph templates with grounded Neo4j citations—and fall back deterministically if an LLM is offline.',
+    sourceLabel: 'Question: Which programs depend on AUDITLOG?',
+    engineBadge: 'Neo4j Grounded',
+    code: `Verified Answer:\nACCTMGR, BATCHSET, and RATECALC call AUDITLOG;\ndownstream I/O writes AUDITLOG.DAT.`,
+    relations: ['ACCTMGR.cbl:48 CALLS AUDITLOG', 'BATCHSET.cbl:72 CALLS AUDITLOG', 'AUDITLOG.cbl:19 WRITES AUDITLOG.DAT'],
+  },
 ];
 
 const TEAM_MEMBERS = [
@@ -115,17 +168,17 @@ const ROLE_MATRIX = [
   {
     account: 'explorer',
     role: 'Viewer',
-    permissions: 'Read graph, 6-level navigation, search, impact trace, natural-language query, PNG / SVG / JSON / CSV downloads.',
+    permissions: 'Read graph across 6 abstraction levels, search & filter, impact trace, plain-English query, and PNG / SVG / JSON / CSV export.',
   },
   {
     account: 'ingestor',
     role: 'Operator',
-    permissions: 'Everything in Viewer, plus GitHub, ZIP, folder, COBOL, SQL DDL & MariaDB ingestion and project cleanup.',
+    permissions: 'Everything in Viewer, plus GitHub repository, ZIP archive, local folder, COBOL, SQL DDL & MariaDB ingestion.',
   },
   {
     account: 'admin',
     role: 'Administrator',
-    permissions: 'Full workspace control, user & role provisioning, token revocation, and Neo4j schema diagnostics.',
+    permissions: 'Full workspace control including user & role lifecycle, token revocation, and Neo4j connection diagnostics.',
   },
 ];
 
@@ -171,7 +224,7 @@ function InteractiveGraphFragment() {
         </div>
       </div>
 
-      <svg className="hf-svg" viewBox="0 0 560 255" role="img" aria-label="Interactive dependency graph sample">
+      <svg className="hf-svg" viewBox="0 0 560 258" role="img" aria-label="Interactive dependency graph sample">
         {SPECIMEN_EDGES.map((edge) => {
           const src = nodeMap.get(edge.from);
           const dst = nodeMap.get(edge.to);
@@ -183,19 +236,21 @@ function InteractiveGraphFragment() {
                 activeNode.upstream.includes(edge.from) ||
                 activeNode.downstream.includes(edge.to)
               : edge.category === mode;
-          const midX = (src.x + dst.x) / 2;
-          const midY = (src.y + dst.y) / 2 - (src.y === dst.y ? 14 : 0);
+          const ctrlX = (src.x + dst.x) / 2 + (edge.offsetX ?? 0);
+          const ctrlY = (src.y + dst.y) / 2 + edge.offsetY;
+          const labelX = (src.x + 2 * ctrlX + dst.x) / 4;
+          const labelY = (src.y + 2 * ctrlY + dst.y) / 4;
           return (
-            <g key={`${edge.from}-${edge.to}`} opacity={highlighted ? 1 : 0.2}>
+            <g key={`${edge.from}-${edge.to}`} opacity={highlighted ? 1 : 0.22}>
               <path
-                d={`M ${src.x} ${src.y} Q ${midX} ${midY} ${dst.x} ${dst.y}`}
+                d={`M ${src.x} ${src.y} Q ${ctrlX} ${ctrlY} ${dst.x} ${dst.y}`}
                 fill="none"
-                stroke={highlighted ? '#6366f1' : '#64748b'}
+                stroke={highlighted ? '#818cf8' : '#64748b'}
                 strokeWidth={highlighted ? 2 : 1.2}
                 strokeDasharray={edge.category === 'io' ? '5 4' : undefined}
               />
               {highlighted && (
-                <text x={midX} y={midY - 5} textAnchor="middle" className="hf-edge-label">
+                <text x={labelX} y={labelY - 5} textAnchor="middle" className="hf-edge-label">
                   {edge.type}
                 </text>
               )}
@@ -213,14 +268,14 @@ function InteractiveGraphFragment() {
               key={n.id}
               transform={`translate(${n.x}, ${n.y})`}
               className="hf-node-g"
-              opacity={dimmed ? 0.34 : 1}
+              opacity={dimmed ? 0.36 : 1}
               onClick={() => setSelectedId(n.id)}
             >
-              {isSelected && <circle r={22} fill="none" stroke="#6366f1" strokeWidth={2} strokeOpacity={0.65} />}
-              {isUpstream && !isSelected && <circle r={19} fill="none" stroke="#f59e0b" strokeWidth={2} />}
-              {isDownstream && !isSelected && <circle r={19} fill="none" stroke="#10b981" strokeWidth={2} />}
+              {isSelected && <circle r={22} fill="none" stroke="#818cf8" strokeWidth={2} />}
+              {isUpstream && !isSelected && <circle r={19} fill="none" stroke="#fbbf24" strokeWidth={2} />}
+              {isDownstream && !isSelected && <circle r={19} fill="none" stroke="#34d399" strokeWidth={2} />}
               <circle r={13} fill={n.color} />
-              <text y={26} textAnchor="middle" className="hf-node-label">
+              <text y={27} textAnchor="middle" className="hf-node-label">
                 {n.label}
               </text>
             </g>
@@ -244,30 +299,55 @@ function InteractiveGraphFragment() {
   );
 }
 
+function InteractiveCapabilityWorkbench() {
+  const [activeKey, setActiveKey] = useState<CapabilityKey>('cobol');
+  const current = CAPABILITY_TABS.find((t) => t.key === activeKey) ?? CAPABILITY_TABS[0];
+
+  return (
+    <div className="cap-showcase">
+      <div className="cap-left">
+        <div className="cap-tab-list" role="tablist" aria-label="CogniVex extraction capabilities">
+          {CAPABILITY_TABS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              role="tab"
+              aria-selected={item.key === activeKey}
+              className={`cap-tab-btn ${item.key === activeKey ? 'active' : ''}`}
+              onClick={() => setActiveKey(item.key)}
+            >
+              {item.tab}
+            </button>
+          ))}
+        </div>
+        <h2>{current.heading}</h2>
+        <p>{current.body}</p>
+      </div>
+
+      <div className="arch-fragment" data-ui="true">
+        <div className="af-row">
+          <span className="af-source">{current.sourceLabel}</span>
+          <span className="af-badge">{current.engineBadge}</span>
+        </div>
+        <pre className="af-code">{current.code}</pre>
+        <div className="af-relations">
+          {current.relations.map((rel) => (
+            <span key={rel} className="af-rel-chip">
+              {rel}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ProjectTeamOverview() {
   return (
     <div className="about-overview-stack">
-      <div className="arch-split">
-        <div className="arch-copy">
-          <h2>Parser-backed provenance, never guessed names.</h2>
-          <p>
-            Every node and relationship comes from real syntax trees: ProLeap COBOL AST with copybook line mapping,
-            sqlglot DDL and live MariaDB schemas, TypeScript Compiler API, tree-sitter Rust, and Python imports.
-          </p>
-        </div>
-        <div className="arch-fragment" data-ui="true">
-          <div className="af-row">
-            <span className="af-file">RATECALC.cbl : 112</span>
-            <span className="af-badge">ProLeap AST</span>
-          </div>
-          <pre className="af-code">
-            {`0112  PERFORM 200-COMPUTE-APR THRU 299-EXIT\n0118  EXEC SQL SELECT RATE INTO :WS-RATE FROM LOAN_RATES\n0124  CALL 'AUDITLOG' USING WS-AUDIT-REC`}
-          </pre>
-        </div>
-      </div>
-
+      <InteractiveCapabilityWorkbench />
       <div className="team-editorial">
-        <h2>Team</h2>
+        <h2>Built by CogniVex</h2>
         <div className="team-row-list">
           {TEAM_MEMBERS.map((m) => (
             <div key={m.name} className="team-row-item">
@@ -292,6 +372,27 @@ export function LandingPage({
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const items = Array.from(document.querySelectorAll('.reveal-item'));
+    if (items.length === 0) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      items.forEach((el) => el.classList.add('is-visible'));
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+          }
+        });
+      },
+      { threshold: 0.12 },
+    );
+    items.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -346,8 +447,8 @@ export function LandingPage({
         </div>
 
         <nav className="site-nav-links" aria-label="Landing sections">
-          <button type="button" className="nav-text-link" onClick={() => scrollToSection('sec-architecture')}>
-            Architecture
+          <button type="button" className="nav-text-link" onClick={() => scrollToSection('sec-capabilities')}>
+            Capabilities
           </button>
           <button type="button" className="nav-text-link" onClick={() => scrollToSection('sec-access')}>
             Access
@@ -376,13 +477,13 @@ export function LandingPage({
           <div className="hero-grid">
             <div className="hero-text-col">
               <h1 className="site-h1">
-                See how enterprise code
+                Map your codebase
                 <br />
-                actually connects
+                before you change it
               </h1>
               <p className="site-hero-lead">
-                Transform COBOL, SQL schemas, and polyglot repositories into an interactive Neo4j knowledge graph—with
-                upstream impact and plain-English queries built in.
+                Explore COBOL systems, SQL schemas, and polyglot services as an interactive Neo4j knowledge graph—with
+                blast-radius analysis and plain-English queries.
               </p>
               <div className="hero-actions">
                 <button type="button" className="site-cta-btn" onClick={() => scrollToSection('sec-access')}>
@@ -400,57 +501,20 @@ export function LandingPage({
           </div>
         </section>
 
-        <section id="sec-architecture" className="site-band wrap">
-          <div className="arch-split">
-            <div className="arch-copy">
-              <h2>Parser-backed provenance, never guessed names.</h2>
-              <p>
-                Every entity and dependency edge is extracted from real syntax trees and database metadata—preserving exact
-                source files, line numbers, and cross-project isolation inside Neo4j.
-              </p>
-            </div>
-            <div className="arch-fragment" data-ui="true">
-              <div className="af-row">
-                <span className="af-file">RATECALC.cbl : 112</span>
-                <span className="af-badge">ProLeap AST</span>
-              </div>
-              <pre className="af-code">
-                {`0112  PERFORM 200-COMPUTE-APR THRU 299-EXIT\n0118  EXEC SQL SELECT RATE INTO :WS-RATE FROM LOAN_RATES\n0124  CALL 'AUDITLOG' USING WS-AUDIT-REC`}
-              </pre>
-            </div>
-          </div>
-
-          <div className="arch-split arch-split-reverse">
-            <div className="arch-fragment" data-ui="true">
-              <div className="af-row">
-                <span className="af-file">Ask: Which programs depend on AUDITLOG?</span>
-                <span className="af-badge">Graph Evidence</span>
-              </div>
-              <div className="af-query-answer">
-                <strong>ACCTMGR</strong>, <strong>BATCHSET</strong>, and <strong>RATECALC</strong> call{' '}
-                <strong>AUDITLOG</strong>; downstream writes target <strong>AUDITLOG.DAT</strong>.
-              </div>
-            </div>
-            <div className="arch-copy">
-              <h2>Query the graph in plain English.</h2>
-              <p>
-                Explore all six abstraction levels, run cycle-safe upstream and downstream blast radius checks, or export
-                the active view as PNG, SVG, JSON, or CSV without writing Cypher.
-              </p>
-            </div>
-          </div>
+        <section id="sec-capabilities" className="site-band wrap reveal-item">
+          <InteractiveCapabilityWorkbench />
         </section>
 
         <section id="sec-access" className="site-band-contrast">
           <div className="wrap access-split">
-            <div className="roles-col">
+            <div className="roles-col reveal-item">
               <h2>Access by role</h2>
               <p className="roles-intro">
                 Every session runs through signed JWT role permissions and dedicated read-only or write Neo4j credentials.
               </p>
               <div className="role-list">
                 {ROLE_MATRIX.map((item) => (
-                  <div key={item.account} className="role-row">
+                  <div key={item.account} className="role-row reveal-item">
                     <div className="role-row-meta">
                       <strong>{item.role}</strong>
                       <span className="role-account">{item.account}</span>
@@ -461,7 +525,7 @@ export function LandingPage({
               </div>
             </div>
 
-            <section className="signin-surface" role="dialog" aria-labelledby="auth-modal-title">
+            <section className="signin-surface reveal-item" role="dialog" aria-labelledby="auth-modal-title">
               <h2 id="auth-modal-title">Sign In to CogniVex</h2>
               <p className="signin-sub">Enter your assigned role credentials to launch the explorer.</p>
 
@@ -510,11 +574,11 @@ export function LandingPage({
         </section>
 
         <section id="sec-team" className="site-team-band wrap">
-          <div className="team-editorial">
+          <div className="team-editorial reveal-item">
             <h2>Built by CogniVex</h2>
             <div className="team-row-list">
               {TEAM_MEMBERS.map((m) => (
-                <div key={m.name} className="team-row-item">
+                <div key={m.name} className="team-row-item reveal-item">
                   <span className="team-person">{m.name}</span>
                   <span className="team-role">{m.role}</span>
                 </div>
@@ -548,7 +612,7 @@ export function AboutTeamModal({ open, onClose }: AboutTeamModalProps) {
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
-        style={{ maxWidth: 820 }}
+        style={{ maxWidth: 880 }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="about-modal-title"
