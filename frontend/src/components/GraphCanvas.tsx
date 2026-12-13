@@ -801,25 +801,6 @@ export function GraphCanvas({
         </div>
 
         <div className="toolbar-group">
-          <button type="button" className="icon-btn" title="Zoom in" onClick={() => handleZoom(1.25)}>
-            <ZoomIn size={15} />
-          </button>
-          <button type="button" className="icon-btn" title="Zoom out" onClick={() => handleZoom(0.8)}>
-            <ZoomOut size={15} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Fit graph"
-            onClick={() => {
-              const cy = cyRef.current;
-              if (!cy) return;
-              cy.fit(undefined, 36);
-              setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
-            }}
-          >
-            <Maximize2 size={15} />
-          </button>
           {selectedId && (
             <button
               type="button"
@@ -892,10 +873,7 @@ export function GraphCanvas({
         <span>
           View: <strong>{levelLabel ?? 'Graph'}</strong> ({effectiveLayoutLabel})
         </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <span className="muted-tag" data-testid="zoom-percent" title="Current canvas zoom">
-            Zoom: {zoomPercent}%
-          </span>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           <span>
             Showing <strong>{nodes.length}</strong> nodes &bull; <strong>{edges.length}</strong> edges
             {typeof totalDbNodes === 'number' ? ` (of ${totalDbNodes} in Neo4j)` : ''}
@@ -910,7 +888,7 @@ export function GraphCanvas({
               </button>
             </span>
           )}
-        </span>
+        </div>
       </div>
 
       {truncated && (
@@ -993,6 +971,31 @@ export function GraphCanvas({
 
       <div className="cy-stage-wrap">
         <div ref={containerRef} className="cy-container" />
+        <div className="cy-floating-hud" role="toolbar" aria-label="Canvas zoom controls">
+          <button type="button" className="hud-icon-btn" title="Zoom out" onClick={() => handleZoom(0.8)}>
+            <ZoomOut size={14} />
+          </button>
+          <span className="hud-zoom-readout" data-testid="zoom-percent" title="Current canvas zoom">
+            Zoom: {zoomPercent}%
+          </span>
+          <button type="button" className="hud-icon-btn" title="Zoom in" onClick={() => handleZoom(1.25)}>
+            <ZoomIn size={14} />
+          </button>
+          <span className="hud-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="hud-icon-btn"
+            title="Fit graph"
+            onClick={() => {
+              const cy = cyRef.current;
+              if (!cy) return;
+              cy.fit(undefined, 36);
+              setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
+            }}
+          >
+            <Maximize2 size={14} />
+          </button>
+        </div>
         {showMinimap && nodes.length > 0 && (
           <div className="cy-minimap-box" data-testid="graph-minimap">
             <div className="cy-minimap-label">Minimap</div>

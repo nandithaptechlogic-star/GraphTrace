@@ -646,7 +646,15 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand-block">
-          <div className="brand-mark">CX</div>
+          <div className="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
+              <path d="M5 14L10 5L15 14" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M5 14H15" stroke="currentColor" strokeWidth="1.5" strokeOpacity="0.65" strokeLinecap="round" />
+              <circle cx="10" cy="5" r="2.2" fill="currentColor" />
+              <circle cx="5" cy="14" r="2.2" fill="currentColor" />
+              <circle cx="15" cy="14" r="2.2" fill="currentColor" />
+            </svg>
+          </div>
           <div>
             <div className="brand-title">CogniVex</div>
             <div className="brand-sub">Enterprise Knowledge Graph Explorer</div>
