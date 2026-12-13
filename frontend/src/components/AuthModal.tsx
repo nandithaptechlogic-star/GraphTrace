@@ -137,7 +137,7 @@ export function AuthModal({
             {error && <div className="error-box">{error}</div>}
 
             <label className="field-label">
-              <span>Username</span>
+              <span>Username, Gmail, or Phone</span>
               <input
                 type="text"
                 autoComplete="username"

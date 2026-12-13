@@ -62,7 +62,7 @@ export function AuthPage({
         <section className="auth-page-aside">
           <h1>Workspace Access</h1>
           <p className="site-hero-lead">
-            Sign in or verify your Gmail and phone number to provision a role-scoped CogniVex account.
+            Sign in with username, email, or phone — or register with either your Gmail or phone number to provision a role-scoped CogniVex account.
           </p>
 
           <div className="auth-aside-roles">

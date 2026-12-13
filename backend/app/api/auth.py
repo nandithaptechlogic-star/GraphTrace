@@ -35,8 +35,8 @@ class ChangePasswordRequest(BaseModel):
 
 class SendVerificationRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=60)
-    email: str = Field(..., min_length=5, max_length=120)
-    phone: str = Field(..., min_length=7, max_length=24)
+    email: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=24)
     role: str = Field(default="viewer", min_length=4, max_length=20)
     password: str = Field(..., min_length=8, max_length=256)
     confirm_password: str = Field(..., min_length=8, max_length=256)
@@ -51,8 +51,8 @@ class RegisterRequest(BaseModel):
     verification_code: str = Field(..., min_length=6, max_length=12)
     username: str = Field(..., min_length=3, max_length=60)
     display_name: Optional[str] = Field(default=None, max_length=80)
-    email: str = Field(..., min_length=5, max_length=120)
-    phone: str = Field(..., min_length=7, max_length=24)
+    email: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=24)
     role: str = Field(default="viewer", min_length=4, max_length=20)
     password: str = Field(..., min_length=8, max_length=256)
     confirm_password: str = Field(..., min_length=8, max_length=256)
@@ -117,14 +117,14 @@ def send_verification(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if (
-        settings.app_env != "local"
-        and not smtp_is_configured(settings)
-        and not twilio_is_configured(settings)
-    ):
+    has_email = bool(normalized["email"])
+    has_phone = bool(normalized["phone"])
+    can_deliver_live = (has_email and smtp_is_configured(settings)) or (has_phone and twilio_is_configured(settings))
+
+    if settings.app_env != "local" and not can_deliver_live:
         raise HTTPException(
             status_code=503,
-            detail="Email or SMS verification gateway must be configured in production.",
+            detail="Email or SMS verification gateway must be configured for the selected contact channel in production.",
         )
 
     issued = store.create_verification_code(
@@ -134,28 +134,34 @@ def send_verification(
         role=normalized["role"],
     )
 
-    email_result = send_verification_email(
-        settings=settings,
-        to_email=normalized["email"],
-        username=normalized["displayName"],
-        role=normalized["role"],
-        code=issued["code"],
+    email_result = (
+        send_verification_email(
+            settings=settings,
+            to_email=normalized["email"],
+            username=normalized["displayName"],
+            role=normalized["role"],
+            code=issued["code"],
+        )
+        if has_email
+        else {"status": "skipped", "detail": "No email address provided."}
     )
-    sms_result = send_verification_sms(
-        settings=settings,
-        to_phone=normalized["phone"],
-        code=issued["code"],
+    sms_result = (
+        send_verification_sms(
+            settings=settings,
+            to_phone=normalized["phone"],
+            code=issued["code"],
+        )
+        if has_phone
+        else {"status": "skipped", "detail": "No phone number provided."}
     )
 
-    if smtp_is_configured(settings) and email_result["status"] == "failed":
+    if has_email and smtp_is_configured(settings) and email_result["status"] == "failed":
         raise HTTPException(status_code=502, detail=email_result["detail"])
+    if not has_email and has_phone and twilio_is_configured(settings) and sms_result["status"] == "failed":
+        raise HTTPException(status_code=502, detail=sms_result["detail"])
 
     sandbox_code = None
-    if (
-        not smtp_is_configured(settings)
-        and not twilio_is_configured(settings)
-        and settings.app_env == "local"
-    ):
+    if not can_deliver_live and settings.app_env == "local":
         sandbox_code = issued["code"]
 
     return {
@@ -202,19 +208,23 @@ def register_account(
             role=normalized["role"],
             password=payload.password,
             allowed_projects=["*"],
-            email=normalized["email"],
-            phone=normalized["phone"],
-            email_verified=smtp_is_configured(settings),
-            phone_verified=twilio_is_configured(settings),
+            email=normalized["email"] or None,
+            phone=normalized["phone"] or None,
+            email_verified=bool(normalized["email"] and smtp_is_configured(settings)),
+            phone_verified=bool(normalized["phone"] and twilio_is_configured(settings)),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    welcome_result = send_welcome_email(
-        settings=settings,
-        to_email=normalized["email"],
-        username=normalized["displayName"],
-        role=normalized["role"],
+    welcome_result = (
+        send_welcome_email(
+            settings=settings,
+            to_email=normalized["email"],
+            username=normalized["displayName"],
+            role=normalized["role"],
+        )
+        if normalized["email"]
+        else {"status": "skipped", "detail": "Phone-only account registered — no email address provided."}
     )
 
     auth_user = AuthenticatedUser(

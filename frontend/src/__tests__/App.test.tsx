@@ -772,4 +772,43 @@ describe('CogniVex App UI & State Regression Suite', () => {
     await waitFor(() => expect(api.overview).toHaveBeenCalled());
     expect(screen.getByText(/Email sent to nanditha@gmail\.com/i)).toBeInTheDocument();
   });
+
+  it('allows creating an account with only email or only phone number and blocks submitting neither', async () => {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    vi.spyOn(api, 'getCaptcha').mockResolvedValue({
+      captchaId: 'cap-phone-only',
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="210" height="64"></svg>',
+      expiresIn: 300,
+    });
+    const sendSpy = vi.spyOn(api, 'sendVerification').mockResolvedValue({
+      verificationId: 'ver-phone-only',
+      expiresIn: 600,
+      email: '',
+      phone: '+919000011223',
+      emailDelivery: { status: 'skipped', detail: 'No email address provided.' },
+      smsDelivery: { status: 'not_configured', detail: 'TWILIO not configured' },
+      localSandboxCode: '654321',
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Create account/i }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create CogniVex Account' })).toBeInTheDocument());
+
+    fireEvent.change(screen.getByPlaceholderText(/nanditha\.dev/i), { target: { value: 'PhoneOnlyDev' } });
+    fireEvent.change(screen.getByPlaceholderText('At least 8 characters'), { target: { value: 'PhonePass1' } });
+    fireEvent.change(screen.getByPlaceholderText('Re-enter password'), { target: { value: 'PhonePass1' } });
+    fireEvent.change(screen.getByPlaceholderText('Enter the 6 characters shown above'), { target: { value: 'XYZ123' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+
+    // Neither email nor phone -> explicit error
+    fireEvent.click(screen.getByRole('button', { name: /Send Verification Code/i }));
+    expect(await screen.findAllByText(/at least one is required/i)).not.toHaveLength(0);
+
+    // Fill ONLY phone number -> proceeds without email
+    fireEvent.change(screen.getByPlaceholderText('+91 98765 43210'), { target: { value: '+919000011223' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send Verification Code/i }));
+
+    await waitFor(() => expect(sendSpy).toHaveBeenCalled());
+    expect(await screen.findByText('654321')).toBeInTheDocument();
+  });
 });

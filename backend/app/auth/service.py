@@ -232,14 +232,31 @@ class AuthStore:
         }
 
     def authenticate(self, username: str, password: str) -> Optional[AuthenticatedUser]:
-        identifier = normalize_username(username)
+        raw = (username or "").strip()
+        identifier = normalize_username(raw)
         if not identifier:
             return None
+        phone_digits = ""
+        if PHONE_DIGITS_RE.match(raw):
+            digits = re.sub(r"\D", "", raw)
+            if 7 <= len(digits) <= 15:
+                phone_digits = digits
         with self._lock, self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM users WHERE lower(username) = ? OR (email IS NOT NULL AND lower(email) = ?)",
-                (identifier, identifier),
-            ).fetchone()
+            if phone_digits:
+                row = conn.execute(
+                    """
+                    SELECT * FROM users
+                    WHERE lower(username) = ?
+                       OR (email IS NOT NULL AND lower(email) = ?)
+                       OR (phone IS NOT NULL AND replace(phone, '+', '') = ?)
+                    """,
+                    (identifier, identifier, phone_digits),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM users WHERE lower(username) = ? OR (email IS NOT NULL AND lower(email) = ?)",
+                    (identifier, identifier),
+                ).fetchone()
         if not row or bool(row["disabled"]):
             return None
         if not verify_password(password, row["password_hash"]):
@@ -310,8 +327,8 @@ class AuthStore:
     def validate_registration_inputs(
         self,
         username: str,
-        email: str,
-        phone: str,
+        email: Optional[str],
+        phone: Optional[str],
         role: str,
         display_name: Optional[str] = None,
     ) -> Dict[str, str]:
@@ -321,16 +338,29 @@ class AuthStore:
             raise ValueError("Username must be 3-60 characters (letters, numbers, spaces, ., -, _, +, or @).")
         if role not in VALID_ROLES:
             raise ValueError(f"Role must be one of {VALID_ROLES}.")
-        norm_email = normalize_email(email)
-        if not EMAIL_RE.match(norm_email):
+
+        norm_email = normalize_email(email or "")
+        raw_phone = (phone or "").strip()
+        if not norm_email and not raw_phone:
+            raise ValueError("Enter a Gmail / email address or a phone number (at least one is required).")
+        if norm_email and not EMAIL_RE.match(norm_email):
             raise ValueError("Enter a valid Gmail / email address (for example, name@gmail.com).")
-        norm_phone = normalize_phone(phone)
+        norm_phone = normalize_phone(raw_phone) if raw_phone else ""
+        phone_digits = re.sub(r"\D", "", norm_phone) if norm_phone else ""
 
         with self._lock, self._connect() as conn:
             if conn.execute("SELECT 1 FROM users WHERE lower(username) = ?", (uname,)).fetchone():
                 raise ValueError(f"Username '{raw_user}' is already registered. Choose another username.")
-            if conn.execute("SELECT 1 FROM users WHERE email IS NOT NULL AND lower(email) = ?", (norm_email,)).fetchone():
+            if norm_email and conn.execute(
+                "SELECT 1 FROM users WHERE email IS NOT NULL AND lower(email) = ?",
+                (norm_email,),
+            ).fetchone():
                 raise ValueError(f"An account with email '{norm_email}' already exists. Sign in instead.")
+            if phone_digits and conn.execute(
+                "SELECT 1 FROM users WHERE phone IS NOT NULL AND replace(phone, '+', '') = ?",
+                (phone_digits,),
+            ).fetchone():
+                raise ValueError(f"An account with phone '{norm_phone}' already exists. Sign in instead.")
 
         return {
             "username": uname,
@@ -422,6 +452,7 @@ class AuthStore:
         projects = [p.strip().upper() for p in (allowed_projects or ["*"]) if p.strip()] or ["*"]
         norm_email = normalize_email(email) if email else None
         norm_phone = normalize_phone(phone) if phone else None
+        phone_digits = re.sub(r"\D", "", norm_phone) if norm_phone else None
         now = int(time.time())
         with self._lock, self._connect() as conn:
             existing = conn.execute("SELECT 1 FROM users WHERE lower(username) = ?", (uname,)).fetchone()
@@ -434,6 +465,13 @@ class AuthStore:
                 ).fetchone()
                 if dup_email:
                     raise ValueError(f"Email '{norm_email}' is already linked to another account.")
+            if phone_digits:
+                dup_phone = conn.execute(
+                    "SELECT 1 FROM users WHERE phone IS NOT NULL AND replace(phone, '+', '') = ?",
+                    (phone_digits,),
+                ).fetchone()
+                if dup_phone:
+                    raise ValueError(f"Phone '{norm_phone}' is already linked to another account.")
             conn.execute(
                 """
                 INSERT INTO users (username, display_name, role, allowed_projects, password_hash, email, phone, email_verified, phone_verified, disabled, created_at, updated_at)

@@ -158,14 +158,14 @@ export function AuthPortal({
     e.preventDefault();
     const errs: FieldErrors = {};
     if (!loginIdentifier.trim()) {
-      errs.username = 'Enter your username or Gmail address.';
+      errs.username = 'Enter your username, Gmail address, or phone number.';
     }
     if (!loginPassword) {
       errs.password = 'Enter your password.';
     }
     if (Object.keys(errs).length > 0) {
       setFieldErrors(errs);
-      setError('Enter your username and password.');
+      setError('Enter your username, email, or phone number and your password.');
       return;
     }
 
@@ -206,13 +206,22 @@ export function AuthPortal({
       errs.username = 'Username can contain letters, numbers, spaces, ., -, _, +, or @.';
     }
 
-    if (!EMAIL_PATTERN.test(regEmail.trim())) {
-      errs.email = 'Enter a valid Gmail or email address (e.g. name@gmail.com).';
-    }
-
-    const phoneDigits = regPhone.replace(/\D/g, '');
-    if (phoneDigits.length < 7 || phoneDigits.length > 15) {
-      errs.phone = 'Enter a valid phone number (7 to 15 digits).';
+    const cleanEmail = regEmail.trim();
+    const cleanPhone = regPhone.trim();
+    if (!cleanEmail && !cleanPhone) {
+      const msg = 'Enter a Gmail/email address or a phone number (at least one is required).';
+      errs.email = msg;
+      errs.phone = msg;
+    } else {
+      if (cleanEmail && !EMAIL_PATTERN.test(cleanEmail)) {
+        errs.email = 'Enter a valid Gmail or email address (e.g. name@gmail.com).';
+      }
+      if (cleanPhone) {
+        const phoneDigits = cleanPhone.replace(/\D/g, '');
+        if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+          errs.phone = 'Enter a valid phone number (7 to 15 digits).';
+        }
+      }
     }
 
     if (regPassword.length < 8) {
@@ -282,6 +291,9 @@ export function AuthPortal({
     if (!welcome) return null;
     if (welcome.status === 'sent') {
       return `Account created. ${welcome.detail}`;
+    }
+    if (welcome.status === 'skipped') {
+      return `Account created for ${regUsername.trim()}. ${welcome.detail}`;
     }
     if (welcome.status === 'not_configured') {
       return `Account created for ${regUsername.trim()}. Welcome email skipped: ${welcome.detail}`;
@@ -394,7 +406,7 @@ export function AuthPortal({
         <>
           <h2 id="auth-modal-title">Sign In to CogniVex</h2>
           <p className="signin-sub">
-            Sign in with your username or Gmail ({activeRoleOption.title} account hint: <code>{activeRoleOption.accountHint}</code>).
+            Sign in with your username, Gmail, or phone number ({activeRoleOption.title} account hint: <code>{activeRoleOption.accountHint}</code>).
           </p>
 
           <form className="stack-md" onSubmit={handleLoginSubmit} noValidate>
@@ -405,7 +417,7 @@ export function AuthPortal({
             )}
 
             <label className="field-label">
-              <span>Username or Gmail</span>
+              <span>Username, Gmail, or Phone</span>
               <input
                 type="text"
                 autoComplete="username"
@@ -464,7 +476,7 @@ export function AuthPortal({
         <>
           <h2 id="auth-modal-title">Create CogniVex Account</h2>
           <p className="signin-sub">
-            Choose any username, enter your Gmail and phone number, solve the security check, and verify to receive your welcome email.
+            Choose any username, enter a Gmail address or phone number (at least one required), solve the security check, and verify.
           </p>
 
           <form className="stack-sm" onSubmit={handleSendVerification} noValidate>
@@ -493,7 +505,7 @@ export function AuthPortal({
               <label className="field-label">
                 <span>
                   <Mail size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Gmail Address
+                  Gmail / Email (or Phone)
                 </span>
                 <input
                   type="email"
@@ -502,7 +514,7 @@ export function AuthPortal({
                   value={regEmail}
                   onChange={(e) => {
                     setRegEmail(e.target.value);
-                    setFieldErrors((p) => ({ ...p, email: undefined }));
+                    setFieldErrors((p) => ({ ...p, email: undefined, phone: undefined }));
                   }}
                 />
                 {fieldErrors.email && <span className="field-error-text">{fieldErrors.email}</span>}
@@ -511,7 +523,7 @@ export function AuthPortal({
               <label className="field-label">
                 <span>
                   <Phone size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Phone Number
+                  Phone Number (or Email)
                 </span>
                 <input
                   type="tel"
@@ -520,7 +532,7 @@ export function AuthPortal({
                   value={regPhone}
                   onChange={(e) => {
                     setRegPhone(e.target.value);
-                    setFieldErrors((p) => ({ ...p, phone: undefined }));
+                    setFieldErrors((p) => ({ ...p, phone: undefined, email: undefined }));
                   }}
                 />
                 {fieldErrors.phone && <span className="field-error-text">{fieldErrors.phone}</span>}
@@ -686,18 +698,22 @@ export function AuthPortal({
 
             {verificationState && (
               <div className="delivery-status-list">
-                <div className={`delivery-chip ${verificationState.emailDelivery.status}`}>
-                  {verificationState.emailDelivery.status === 'sent' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
-                  <span>
-                    <strong>Email ({verificationState.email}):</strong> {verificationState.emailDelivery.detail}
-                  </span>
-                </div>
-                <div className={`delivery-chip ${verificationState.smsDelivery.status}`}>
-                  {verificationState.smsDelivery.status === 'sent' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
-                  <span>
-                    <strong>Phone ({verificationState.phone}):</strong> {verificationState.smsDelivery.detail}
-                  </span>
-                </div>
+                {verificationState.email && (
+                  <div className={`delivery-chip ${verificationState.emailDelivery.status}`}>
+                    {verificationState.emailDelivery.status === 'sent' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+                    <span>
+                      <strong>Email ({verificationState.email}):</strong> {verificationState.emailDelivery.detail}
+                    </span>
+                  </div>
+                )}
+                {verificationState.phone && (
+                  <div className={`delivery-chip ${verificationState.smsDelivery.status}`}>
+                    {verificationState.smsDelivery.status === 'sent' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+                    <span>
+                      <strong>Phone ({verificationState.phone}):</strong> {verificationState.smsDelivery.detail}
+                    </span>
+                  </div>
+                )}
                 {verificationState.localSandboxCode && (
                   <div className="sandbox-code-box">
                     <strong>Local Dev Verification Code:</strong> <code>{verificationState.localSandboxCode}</code>

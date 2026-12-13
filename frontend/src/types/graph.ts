@@ -154,7 +154,7 @@ export interface RegistrationConfig {
 }
 
 export interface DeliveryStatus {
-  status: 'sent' | 'not_configured' | 'failed';
+  status: 'sent' | 'not_configured' | 'failed' | 'skipped';
   detail: string;
 }
 

@@ -339,12 +339,84 @@ def test_self_registration_captcha_verification_role_guard_and_login_by_gmail(mo
         assert reg_body["user"]["email"] == test_email
         assert reg_body["welcomeEmail"]["status"] in ("not_configured", "sent", "failed")
 
-        # 8. User can sign in with custom username OR Gmail address
+        # 8. User can sign in with custom username, Gmail address, OR phone number
         r_login_email = anon.post(
             "/api/auth/login",
             json={"username": test_email, "password": "StrongPass#26"},
         )
         assert r_login_email.status_code == 200
         assert r_login_email.json()["user"]["username"] == test_uname.lower()
+
+        r_login_phone = anon.post(
+            "/api/auth/login",
+            json={"username": "919876543210", "password": "StrongPass#26"},
+        )
+        assert r_login_phone.status_code == 200
+        assert r_login_phone.json()["user"]["username"] == test_uname.lower()
+
+        # 9. Empty email AND phone rejected, while phone-only signup (no email) works cleanly
+        phone_only_user = "PhoneOnlyUser"
+        admin.delete(f"/api/admin/users/{phone_only_user.lower()}")
+        try:
+            cap_empty = anon.get("/api/auth/captcha")
+            r_neither = anon.post(
+                "/api/auth/send-verification",
+                json={
+                    "username": phone_only_user,
+                    "email": "",
+                    "phone": "",
+                    "role": "viewer",
+                    "password": "PhoneOnly#26",
+                    "confirm_password": "PhoneOnly#26",
+                    "captcha_id": cap_empty.json()["captchaId"],
+                    "captcha_answer": issued_captchas[-1],
+                    "accepted_terms": True,
+                },
+            )
+            assert r_neither.status_code == 400
+
+            cap_phone = anon.get("/api/auth/captcha")
+            r_phone_send = anon.post(
+                "/api/auth/send-verification",
+                json={
+                    "username": phone_only_user,
+                    "email": "",
+                    "phone": "+91 90000 11223",
+                    "role": "viewer",
+                    "password": "PhoneOnly#26",
+                    "confirm_password": "PhoneOnly#26",
+                    "captcha_id": cap_phone.json()["captchaId"],
+                    "captcha_answer": issued_captchas[-1],
+                    "accepted_terms": True,
+                },
+            )
+            assert r_phone_send.status_code == 200
+            p_body = r_phone_send.json()
+            assert p_body["emailDelivery"]["status"] == "skipped"
+            r_phone_reg = anon.post(
+                "/api/auth/register",
+                json={
+                    "verification_id": p_body["verificationId"],
+                    "verification_code": p_body["localSandboxCode"],
+                    "username": phone_only_user,
+                    "email": "",
+                    "phone": "+91 90000 11223",
+                    "role": "viewer",
+                    "password": "PhoneOnly#26",
+                    "confirm_password": "PhoneOnly#26",
+                    "accepted_terms": True,
+                },
+            )
+            assert r_phone_reg.status_code == 200
+            assert r_phone_reg.json()["welcomeEmail"]["status"] == "skipped"
+
+            r_phone_login = anon.post(
+                "/api/auth/login",
+                json={"username": "+91 90000 11223", "password": "PhoneOnly#26"},
+            )
+            assert r_phone_login.status_code == 200
+            assert r_phone_login.json()["user"]["username"] == phone_only_user.lower()
+        finally:
+            admin.delete(f"/api/admin/users/{phone_only_user.lower()}")
     finally:
         admin.delete(f"/api/admin/users/{test_uname.lower()}")
