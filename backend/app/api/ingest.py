@@ -20,6 +20,7 @@ from app.ingestion.job_manager import DuplicateJobError, ingest_job_manager
 from app.ingestion.mariadb_ingestor import MariaDBIngestionError, ingest_mariadb_schema
 from app.ingestion.parser_service import ALLOWED_UPLOAD_EXTENSIONS
 from app.ingestion.project_ingestor import (
+    IGNORED_DIRS,
     MAX_ARCHIVE_BYTES,
     STREAM_CHUNK_BYTES,
     ProjectIngestionError,
@@ -112,17 +113,29 @@ async def ingest_uploaded_files(
                 pre_errors.append({"file": raw_rel, "status": "error", "error": "Invalid relative path."})
                 continue
 
+            if origin == "folder" and any(part in IGNORED_DIRS for part in parts[:-1]):
+                continue
+
             ext = Path(norm_rel).suffix.lower()
             allowed_here = ALLOWED_UPLOAD_EXTENSIONS | CODE_PARSER_EXTENSIONS
             is_manifest = Path(norm_rel).name in MANIFEST_NAMES
             if ext not in allowed_here and not is_manifest:
-                pre_errors.append(
-                    {
-                        "file": norm_rel,
-                        "status": "error",
-                        "error": f"Unsupported file extension '{ext}'. Allowed: .cbl, .cob, .cpy, .sql, .ddl, .py, .js, .jsx, .ts, .tsx, .html, .rs",
-                    }
-                )
+                if origin == "folder":
+                    pre_errors.append(
+                        {
+                            "file": norm_rel,
+                            "status": "skipped",
+                            "error": f"Skipped non-source file '{ext or Path(norm_rel).name}'.",
+                        }
+                    )
+                else:
+                    pre_errors.append(
+                        {
+                            "file": norm_rel,
+                            "status": "error",
+                            "error": f"Unsupported file extension '{ext}'. Allowed: .cbl, .cob, .cpy, .sql, .ddl, .py, .js, .jsx, .ts, .tsx, .html, .rs",
+                        }
+                    )
                 continue
 
             raw = await upload.read()

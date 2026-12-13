@@ -284,7 +284,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     render(<App />);
     await waitFor(() => expect(api.overview).toHaveBeenCalled());
 
-    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    const searchInput = screen.getByPlaceholderText(/Search file, function, table/i);
     fireEvent.change(searchInput, { target: { value: 'NOPE_ENTITY' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find' }));
 
@@ -369,7 +369,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     await waitFor(() => expect(api.overview).toHaveBeenCalled());
 
     // Select BATCHSET (slow) then pick ACCTMGR (fast) via search
-    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    const searchInput = screen.getByPlaceholderText(/Search file, function, table/i);
     fireEvent.change(searchInput, { target: { value: 'ACCTMGR' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find' }));
     await waitFor(() => screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
@@ -398,7 +398,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     render(<App />);
     await waitFor(() => expect(api.overview).toHaveBeenCalled());
 
-    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i) as HTMLInputElement;
+    const searchInput = screen.getByPlaceholderText(/Search file, function, table/i) as HTMLInputElement;
     fireEvent.change(searchInput, { target: { value: 'ACCTMGR' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Program\s*ACCTMGR/i })).toBeInTheDocument());
@@ -467,7 +467,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
       expect(api.overview).toHaveBeenCalledWith('system', 140, undefined, 0, 'BANKING_CORE');
     });
 
-    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    const searchInput = screen.getByPlaceholderText(/Search file, function, table/i);
     fireEvent.change(searchInput, { target: { value: 'ACCTMGR' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find' }));
     await waitFor(() => screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
@@ -554,7 +554,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     render(<App />);
     await waitFor(() => expect(api.overview).toHaveBeenCalled());
 
-    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    const searchInput = screen.getByPlaceholderText(/Search file, function, table/i);
     fireEvent.change(searchInput, { target: { value: 'ACCTMGR' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find' }));
     await waitFor(() => screen.getByRole('button', { name: /Program\s*ACCTMGR/i }));
@@ -646,9 +646,12 @@ describe('CogniVex App UI & State Regression Suite', () => {
     render(<App />);
     await waitFor(() => expect(api.overview).toHaveBeenCalled());
 
-    expect(screen.getByText('3. Program / Module')).toBeInTheDocument();
-    expect(screen.getByText('4. Section / Class')).toBeInTheDocument();
-    expect(screen.getByText('6. Variable / Column')).toBeInTheDocument();
+    expect(screen.getByText('Modules & Tables')).toBeInTheDocument();
+    expect(screen.getByText('Classes & Symbols')).toBeInTheDocument();
+    expect(screen.getByText('Variables & Columns')).toBeInTheDocument();
+    expect(screen.queryByText('Enterprise')).not.toBeInTheDocument();
+    expect(screen.queryByText('1. Enterprise')).not.toBeInTheDocument();
+    expect(screen.queryByText('2. System')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Start voice input/i }));
     await waitFor(() => {
@@ -860,7 +863,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     render(<App />);
     await waitFor(() => expect(api.overview).toHaveBeenCalled());
 
-    const searchInput = screen.getByPlaceholderText(/Search program, variable, rule/i);
+    const searchInput = screen.getByPlaceholderText(/Search file, function, table/i);
     fireEvent.change(searchInput, { target: { value: 'PRINCIPAL' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find' }));
 
@@ -969,11 +972,43 @@ describe('CogniVex App UI & State Regression Suite', () => {
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Knowledge Graph Is Empty' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Ingest Bundled/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('1. Enterprise')).not.toBeInTheDocument();
+    expect(screen.queryByText('2. System')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /BusinessRule/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /AI Insights/i }));
+    expect(screen.queryByRole('button', { name: /AUDITLOG/i })).not.toBeInTheDocument();
 
     const ingestButtons = screen.getAllByRole('button', { name: 'Ingest Project' });
     fireEvent.click(ingestButtons[ingestButtons.length - 1]);
 
-    expect(await screen.findByRole('tab', { name: /Files \/ SQL/i })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /GitHub URL/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Local Folder/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Files \/ SQL/i })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /Bundled Samples/i })).not.toBeInTheDocument();
+
+    // Advanced options (Project name override, PAT, etc.) stay collapsed until expanded
+    const advDetails = screen.getByText('Advanced options').closest('details') as HTMLDetailsElement;
+    expect(advDetails.open).toBe(false);
+
+    // Local Folder filters out node_modules and non-source assets before uploading
+    const ingestFilesSpy = vi.spyOn(api, 'ingestFiles').mockResolvedValue({
+      origin: 'folder',
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+      results: [{ file: 'my-app/src/index.ts', status: 'ok' }],
+    });
+    fireEvent.click(screen.getByRole('tab', { name: /Local Folder/i }));
+    const srcFile = new File(['export const x = 1;'], 'index.ts', { type: 'text/plain' });
+    Object.defineProperty(srcFile, 'webkitRelativePath', { value: 'my-app/src/index.ts' });
+    const nmFile = new File(['module.exports = {};'], 'dep.js', { type: 'text/plain' });
+    Object.defineProperty(nmFile, 'webkitRelativePath', { value: 'my-app/node_modules/pkg/dep.js' });
+    const folderInput = document.querySelector('input[webkitdirectory]') as HTMLInputElement;
+    fireEvent.change(folderInput, { target: { files: [srcFile, nmFile] } });
+
+    expect(screen.getByText(/1 source file\(s\) ready • 1 non-source skipped/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Analyze Folder/i }));
+    await waitFor(() => expect(ingestFilesSpy).toHaveBeenCalledWith([srcFile], undefined, undefined, 'folder'));
   });
 });

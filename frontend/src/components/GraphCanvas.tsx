@@ -1025,8 +1025,8 @@ export function GraphCanvas({
             className="select-compact"
           >
             <option value="none">No Grouping</option>
-            <option value="system">Group by System</option>
-            <option value="program">Group by Program</option>
+            <option value="system">Group by Project</option>
+            <option value="program">Group by Unit / Module</option>
           </select>
         </div>
 
@@ -1155,7 +1155,7 @@ export function GraphCanvas({
 
       <div className="workspace-kpi-bar">
         <span className="kpi-left">
-          <strong>{levelLabel ?? 'Graph'}</strong> &middot; {effectiveLayoutLabel}
+          <strong>{levelLabel === 'system' ? 'Overview' : levelLabel ?? 'Graph'}</strong> &middot; {effectiveLayoutLabel}
           {truncated ? (
             <span
               className="muted-tag"

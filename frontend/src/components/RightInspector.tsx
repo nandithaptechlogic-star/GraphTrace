@@ -70,28 +70,23 @@ export function RightInspector({
     if (node && node.label) {
       prompts.push(`What is affected if ${node.label} changes?`);
     }
+    if ((counts.Module ?? 0) > 0 || (counts.Endpoint ?? 0) > 0) {
+      prompts.push(`Which modules or endpoints exist in ${scopeName}?`);
+    }
+    if ((counts.Table ?? 0) > 0 || (counts.View ?? 0) > 0) {
+      prompts.push(`Which tables or views exist in ${scopeName}?`);
+    }
     if ((counts.Program ?? 0) > 0 && primaryProg) {
       prompts.push(`Which programs depend on ${primaryProg}?`);
       if ((counts.BusinessRule ?? 0) > 0 && secondaryProg) {
         prompts.push(`Which business rules apply in ${secondaryProg}?`);
       }
     }
-    if ((counts.Table ?? 0) > 0 || (counts.View ?? 0) > 0) {
-      prompts.push(`Which tables or views exist in ${scopeName}?`);
-    }
-    if ((counts.Module ?? 0) > 0 || (counts.Endpoint ?? 0) > 0) {
-      prompts.push(`Which modules or endpoints exist in ${scopeName}?`);
+    if ((counts.Function ?? 0) > 0 && primaryProg) {
+      prompts.push(`What functions and calls are inside ${primaryProg}?`);
     }
     if ((counts.File ?? 0) > 0 && prompts.length < 4) {
-      prompts.push(`What systems and files exist in ${scopeName}?`);
-    }
-    if (prompts.length === 0) {
-      prompts.push(
-        'What systems exist in the knowledge graph?',
-        'Which programs depend on AUDITLOG?',
-        'Which business rules apply in RATECALC?',
-        'What tables are in the database schema?',
-      );
+      prompts.push(`What files and dependencies exist in ${scopeName}?`);
     }
     return Array.from(new Set(prompts)).slice(0, 4);
   }, [availablePrograms, node, stats, systemFilter]);
@@ -153,14 +148,6 @@ export function RightInspector({
                 <div className="entity-header">
                   <span className="badge-type">{node.nodeType}</span>
                   <h3>{node.label}</h3>
-                  {typeof props.cobolKind === 'string' && (
-                    <div
-                      className="semantic-note"
-                      title="COBOL execution unit (distinct from a conventional function)"
-                    >
-                      COBOL Execution Unit · {props.cobolKind}
-                    </div>
-                  )}
                 </div>
 
                 <div className="action-row">
@@ -474,18 +461,24 @@ export function RightInspector({
                   )}
                 </div>
               </form>
-              <div className="prompt-chips">
-                {dynamicPrompts.map((sample) => (
-                  <button
-                    key={sample}
-                    type="button"
-                    className="prompt-chip"
-                    onClick={() => onAiQuestionChange(sample)}
-                  >
-                    {sample}
-                  </button>
-                ))}
-              </div>
+              {dynamicPrompts.length > 0 ? (
+                <div className="prompt-chips">
+                  {dynamicPrompts.map((sample) => (
+                    <button
+                      key={sample}
+                      type="button"
+                      className="prompt-chip"
+                      onClick={() => onAiQuestionChange(sample)}
+                    >
+                      {sample}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="muted-text" style={{ marginTop: 8 }}>
+                  Ingest a project, folder, or database to generate graph-grounded queries.
+                </div>
+              )}
             </div>
 
             {aiResponse && (

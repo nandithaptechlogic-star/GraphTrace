@@ -446,7 +446,7 @@ export function AuthPortal({
         <>
           <h2 id="auth-modal-title">Sign In to CogniVex</h2>
           <p className="signin-sub">
-            Sign in with your username, Gmail, or phone number ({activeRoleOption.title} account hint: <code>{activeRoleOption.accountHint}</code>).
+            Sign in with your username, Gmail, or phone number.
           </p>
 
           <form className="stack-md" onSubmit={handleLoginSubmit} noValidate>

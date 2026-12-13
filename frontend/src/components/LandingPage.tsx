@@ -119,12 +119,12 @@ const CAPABILITY_TABS: Array<{
   {
     key: 'cobol',
     tab: 'COBOL & Copybooks',
-    heading: 'Exact COBOL semantics preserved.',
-    body: 'ProLeap parses programs, sections, paragraphs, PERFORM THRU ranges, dynamic CALL targets, and copybook-expanded line numbers without false flattening.',
-    sourceLabel: 'RATECALC.cbl · Lines 112–124',
+    heading: 'Structured COBOL & copybook tracing.',
+    body: 'ProLeap parses programs, sections, paragraphs, PERFORM THRU ranges, dynamic CALL targets, and copybook-expanded line numbers.',
+    sourceLabel: 'COBOL Source & Copybooks',
     engineBadge: 'ProLeap AST',
-    code: `0112  PERFORM 200-COMPUTE-APR THRU 299-EXIT\n0118  EXEC SQL SELECT RATE INTO :WS-RATE FROM LOAN_RATES\n0124  CALL 'AUDITLOG' USING WS-AUDIT-REC`,
-    relations: ['RATECALC PERFORMS 200-COMPUTE-APR', 'RATECALC READS LOAN_RATES', 'RATECALC CALLS AUDITLOG'],
+    code: `PERFORM 200-CALC THRU 299-EXIT\nEXEC SQL SELECT VALUE INTO :WS-VAL FROM TABLE_NAME`,
+    relations: ['PERFORMS target', 'READS SQL table', 'CALLS module'],
   },
   {
     key: 'sql',
