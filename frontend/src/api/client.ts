@@ -8,6 +8,7 @@ import type {
   GroupClustersResponse,
   HealthResponse,
   ImpactResponse,
+  IngestJobRecord,
   IngestResponse,
   LoginResponse,
   Neo4jConnectionInfo,
@@ -125,14 +126,30 @@ export const api = {
     programId?: string | null,
     offset = 0,
     systemId?: string | null,
+    nodeTypes?: string[],
+    relTypes?: string[],
+    cursor?: string | null,
   ) => {
     const params = new URLSearchParams({ level, limit: String(limit), offset: String(offset) });
     if (programId) params.set('program_id', programId);
     if (systemId) params.set('system_id', systemId);
+    if (cursor) params.set('cursor', cursor);
+    nodeTypes?.forEach((t) => params.append('node_types', t));
+    relTypes?.forEach((r) => params.append('rel_types', r));
     return requestJson<SubgraphResponse>(`/api/graph/overview?${params.toString()}`);
   },
-  groups: (groupBy: 'system' | 'program', limit = 80, offset = 0) => {
+  groups: (
+    groupBy: 'system' | 'program',
+    limit = 80,
+    offset = 0,
+    systemId?: string | null,
+    nodeTypes?: string[],
+    relTypes?: string[],
+  ) => {
     const params = new URLSearchParams({ group_by: groupBy, limit: String(limit), offset: String(offset) });
+    if (systemId) params.set('system_id', systemId);
+    nodeTypes?.forEach((t) => params.append('node_types', t));
+    relTypes?.forEach((r) => params.append('rel_types', r));
     return requestJson<GroupClustersResponse>(`/api/graph/groups?${params.toString()}`);
   },
   search: (q: string, nodeTypes?: string[], limit = 30, systemId?: string) => {
@@ -141,8 +158,20 @@ export const api = {
     if (systemId) params.set('system_id', systemId);
     return requestJson<{ query: string; results: GraphNode[] }>(`/api/graph/search?${params.toString()}`);
   },
-  expand: (nodeId: string, limit = 50, offset = 0) =>
-    requestJson<SubgraphResponse>(`/api/graph/expand/${encodeURIComponent(nodeId)}?limit=${limit}&offset=${offset}`),
+  expand: (
+    nodeId: string,
+    limit = 50,
+    offset = 0,
+    nodeTypes?: string[],
+    relTypes?: string[],
+    cursor?: string | null,
+  ) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (cursor) params.set('cursor', cursor);
+    nodeTypes?.forEach((t) => params.append('node_types', t));
+    relTypes?.forEach((r) => params.append('rel_types', r));
+    return requestJson<SubgraphResponse>(`/api/graph/expand/${encodeURIComponent(nodeId)}?${params.toString()}`);
+  },
   nodeDetails: (nodeId: string) =>
     requestJson<NodeDetails>(`/api/graph/node/${encodeURIComponent(nodeId)}`),
   ingestSamples: (ingestKey?: string, includeSchemas = true) => {
@@ -323,4 +352,50 @@ export const api = {
   adminConnection: () => requestJson<Neo4jConnectionInfo>('/api/admin/connection', undefined, 8000),
   adminMigrateCobol: () =>
     requestJson<{ status: string; migrated: number }>('/api/admin/migrate-cobol', { method: 'POST' }),
+  submitZipJob: (file: File, systemName?: string, ingestKey?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (systemName) form.append('system_name', systemName);
+    return requestJson<IngestJobRecord>(
+      '/api/ingest/jobs/zip',
+      {
+        method: 'POST',
+        body: form,
+        headers: ingestKey ? { 'X-Ingest-Key': ingestKey } : undefined,
+      },
+      60000,
+    );
+  },
+  submitGithubJob: (
+    payload: {
+      repo_url: string;
+      branch?: string;
+      system_name?: string;
+      access_token?: string;
+    },
+    ingestKey?: string,
+  ) =>
+    requestJson<IngestJobRecord>(
+      '/api/ingest/jobs/github',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(ingestKey ? { 'X-Ingest-Key': ingestKey } : {}),
+        },
+        body: JSON.stringify(payload),
+      },
+      30000,
+    ),
+  getIngestJob: (jobId: string) =>
+    requestJson<IngestJobRecord>(`/api/ingest/jobs/${encodeURIComponent(jobId)}`, undefined, 10000),
+  cancelIngestJob: (jobId: string, ingestKey?: string) =>
+    requestJson<IngestJobRecord>(
+      `/api/ingest/jobs/${encodeURIComponent(jobId)}/cancel`,
+      {
+        method: 'POST',
+        headers: ingestKey ? { 'X-Ingest-Key': ingestKey } : undefined,
+      },
+      10000,
+    ),
 };

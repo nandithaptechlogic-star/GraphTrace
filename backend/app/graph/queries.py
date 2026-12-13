@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
+
+from neo4j.exceptions import Neo4jError
 
 from app.config import Settings
 from app.db.neo4j_client import Neo4jManager
@@ -95,17 +100,53 @@ def _serialize_rel(rel: Any) -> Dict[str, Any]:
     }
 
 
-def _collect_subgraph(rows: List[Dict[str, Any]], max_nodes: int) -> Dict[str, Any]:
+def _encode_cursor(sort_key: str, anchor_id: str) -> str:
+    raw = json.dumps({"k": sort_key, "id": anchor_id}, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(cursor: Optional[str]) -> Optional[Tuple[str, str]]:
+    if not cursor or not cursor.strip():
+        return None
+    try:
+        padded = cursor.strip() + "=" * (-len(cursor.strip()) % 4)
+        obj = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        if isinstance(obj, dict) and "k" in obj and "id" in obj:
+            return str(obj["k"]), str(obj["id"])
+    except Exception as exc:
+        raise ValueError("Invalid pagination cursor.") from exc
+    raise ValueError("Invalid pagination cursor.")
+
+
+def _normalize_filter_types(
+    node_types: Optional[List[str]],
+    rel_types: Optional[List[str]],
+) -> Tuple[List[str], List[str]]:
+    nt = sorted({t for t in (node_types or []) if t in VALID_NODE_TYPES})
+    rt = sorted({r for r in (rel_types or []) if r in VALID_REL_TYPES})
+    return nt, rt
+
+
+def _collect_subgraph(
+    rows: List[Dict[str, Any]],
+    max_nodes: int,
+    allowed_node_types: Optional[List[str]] = None,
+    allowed_rel_types: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     nodes_map: Dict[str, Dict[str, Any]] = {}
     edges_map: Dict[str, Dict[str, Any]] = {}
     overflow = False
+    nt_set = set(allowed_node_types) if allowed_node_types else None
+    rt_set = set(allowed_rel_types) if allowed_rel_types else None
 
     for row in rows:
-        for val in row.values():
-            if val is None:
+        for key, val in row.items():
+            if val is None or key in ("sortKey", "anchorId"):
                 continue
             if hasattr(val, "labels"):
                 sn = _serialize_node(val, include_heavy=False)
+                if nt_set and sn["nodeType"] not in nt_set:
+                    continue
                 if sn["id"]:
                     if sn["id"] in nodes_map:
                         continue
@@ -115,12 +156,16 @@ def _collect_subgraph(rows: List[Dict[str, Any]], max_nodes: int) -> Dict[str, A
                         overflow = True
             elif hasattr(val, "type") and hasattr(val, "start_node"):
                 sr = _serialize_rel(val)
+                if rt_set and sr["type"] not in rt_set:
+                    continue
                 if sr["source"] and sr["target"]:
                     edges_map[sr["id"]] = sr
             elif isinstance(val, list):
                 for item in val:
                     if hasattr(item, "labels"):
                         sn = _serialize_node(item, include_heavy=False)
+                        if nt_set and sn["nodeType"] not in nt_set:
+                            continue
                         if sn["id"]:
                             if sn["id"] in nodes_map:
                                 continue
@@ -195,8 +240,11 @@ def get_overview_subgraph(
     offset: int = 0,
     program_id: Optional[str] = None,
     system_id: Optional[str] = None,
+    node_types: Optional[List[str]] = None,
+    rel_types: Optional[List[str]] = None,
+    cursor: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Return a clean, paginated, level-scoped subgraph without dumping entire enterprises."""
+    """Return a clean, server-filtered, cursor/offset-paginated, level-scoped subgraph."""
     lvl = level.lower()
     if lvl not in ABSTRACTION_LEVELS:
         raise ValueError(f"Unsupported abstraction level '{level}'. Expected one of {ABSTRACTION_LEVELS}.")
@@ -205,25 +253,55 @@ def get_overview_subgraph(
     safe_offset = max(0, offset)
     prog_filter = program_id.strip().upper() if program_id else None
     sys_filter = system_id.strip().upper() if system_id else None
+    nt_filter, rt_filter = _normalize_filter_types(node_types, rel_types)
+    decoded_cursor = _decode_cursor(cursor)
+    cursor_key = decoded_cursor[0] if decoded_cursor else None
+    cursor_id = decoded_cursor[1] if decoded_cursor else None
+    effective_skip = 0 if decoded_cursor else safe_offset
 
-    cache_key = ("overview", lvl, capped_limit, safe_offset, prog_filter, sys_filter)
+    cache_key = (
+        "overview",
+        lvl,
+        capped_limit,
+        effective_skip,
+        prog_filter,
+        sys_filter,
+        tuple(nt_filter),
+        tuple(rt_filter),
+        cursor_key,
+        cursor_id,
+    )
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
 
-    # Fetch +1 row to detect whether additional pages exist beyond offset + limit
+    # Fetch +1 row to detect whether additional pages exist beyond limit
     query_limit = capped_limit + 1
+    common_params = {
+        "sys": sys_filter,
+        "prog": prog_filter,
+        "node_types": nt_filter,
+        "rel_types": rt_filter,
+        "cursorKey": cursor_key,
+        "cursorId": cursor_id,
+        "offset": effective_skip,
+        "limit": query_limit,
+    }
 
     if lvl == "enterprise":
         rows = db.run_read(
             """
             MATCH (e:Enterprise)-[r:HAS_SYSTEM]->(s:System)
-            WHERE $sys IS NULL OR toUpper(coalesce(s.projectName, '')) = $sys OR toUpper(coalesce(s.name, '')) = $sys
-            RETURN e, r, s
-            ORDER BY s.name
+            WHERE ($sys IS NULL OR toUpper(coalesce(s.projectName, '')) = $sys OR toUpper(coalesce(s.name, '')) = $sys)
+              AND (size($node_types) = 0 OR coalesce(s.nodeType, labels(s)[0]) IN $node_types OR coalesce(e.nodeType, labels(e)[0]) IN $node_types)
+              AND (size($rel_types) = 0 OR type(r) IN $rel_types)
+            WITH e, r, s, coalesce(s.name, '') AS sortKey, coalesce(s.id, elementId(s)) AS anchorId
+            WHERE $cursorKey IS NULL OR sortKey > $cursorKey OR (sortKey = $cursorKey AND anchorId > $cursorId)
+            RETURN e, r, s, sortKey, anchorId
+            ORDER BY sortKey, anchorId
             SKIP $offset LIMIT $limit
             """,
-            {"sys": sys_filter, "offset": safe_offset, "limit": query_limit},
+            common_params,
         )
     elif lvl == "system":
         rows = db.run_read(
@@ -238,13 +316,18 @@ def get_overview_subgraph(
                 OR toUpper(coalesce(p.systemName, '')) = $sys
               )
               AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
+              AND (size($node_types) = 0 OR coalesce(p.nodeType, labels(p)[0]) IN $node_types)
+            WITH s, r1, p, coalesce(s.name, '') + ':' + coalesce(p.name, '') AS sortKey, coalesce(p.id, elementId(p)) AS anchorId
+            WHERE $cursorKey IS NULL OR sortKey > $cursorKey OR (sortKey = $cursorKey AND anchorId > $cursorId)
             OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES|REFERENCES|IMPORTS|TESTS|HAS_TRIGGER]->(target)
             WHERE any(lbl IN labels(target) WHERE lbl IN ['Program', 'Module', 'File', 'Table', 'View', 'StoredProcedure', 'Trigger', 'Endpoint'])
-            RETURN s, r1, p, r2, target
-            ORDER BY s.name, p.name
+              AND (size($rel_types) = 0 OR type(r2) IN $rel_types)
+              AND (size($node_types) = 0 OR coalesce(target.nodeType, labels(target)[0]) IN $node_types)
+            RETURN s, r1, p, r2, target, sortKey, anchorId
+            ORDER BY sortKey, anchorId
             SKIP $offset LIMIT $limit
             """,
-            {"sys": sys_filter, "prog": prog_filter, "offset": safe_offset, "limit": query_limit},
+            common_params,
         )
     elif lvl == "program":
         rows = db.run_read(
@@ -258,13 +341,18 @@ def get_overview_subgraph(
                 OR toUpper(coalesce(p.systemName, '')) = $sys
                 OR toUpper(coalesce(p.system, '')) = $sys
               )
+              AND (size($node_types) = 0 OR coalesce(p.nodeType, labels(p)[0]) IN $node_types)
+            WITH p, coalesce(p.name, '') AS sortKey, coalesce(p.id, elementId(p)) AS anchorId
+            WHERE $cursorKey IS NULL OR sortKey > $cursorKey OR (sortKey = $cursorKey AND anchorId > $cursorId)
             OPTIONAL MATCH (p)-[r:CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|INCLUDES|IMPORTS|TESTS|REFERENCES|HAS_TRIGGER|EXPOSES|DEFINES]->(t)
             WHERE any(lbl IN labels(t) WHERE lbl IN ['Program', 'Module', 'Class', 'Function', 'DynamicCallTarget', 'File', 'Table', 'View', 'StoredProcedure', 'Trigger', 'Endpoint', 'Copybook', 'BusinessRule', 'Rule'])
-            RETURN p, r, t
-            ORDER BY p.name
+              AND (size($rel_types) = 0 OR type(r) IN $rel_types)
+              AND (size($node_types) = 0 OR coalesce(t.nodeType, labels(t)[0]) IN $node_types)
+            RETURN p, r, t, sortKey, anchorId
+            ORDER BY sortKey, anchorId
             SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
+            common_params,
         )
     elif lvl == "section":
         rows = db.run_read(
@@ -279,13 +367,18 @@ def get_overview_subgraph(
                 OR toUpper(coalesce(p.systemName, '')) = $sys
                 OR toUpper(coalesce(p.system, '')) = $sys
               )
+              AND (size($node_types) = 0 OR coalesce(sec.nodeType, labels(sec)[0]) IN $node_types)
+            WITH p, r1, sec, coalesce(p.name, '') + ':' + coalesce(sec.name, '') AS sortKey, coalesce(sec.id, elementId(sec)) AS anchorId
+            WHERE $cursorKey IS NULL OR sortKey > $cursorKey OR (sortKey = $cursorKey AND anchorId > $cursorId)
             OPTIONAL MATCH (sec)-[r2:DEFINES|EXPOSES]->(para)
             WHERE any(lbl IN labels(para) WHERE lbl IN ['Paragraph', 'Function', 'Endpoint'])
-            RETURN p, r1, sec, r2, para
-            ORDER BY p.name, sec.name
+              AND (size($rel_types) = 0 OR type(r2) IN $rel_types)
+              AND (size($node_types) = 0 OR coalesce(para.nodeType, labels(para)[0]) IN $node_types)
+            RETURN p, r1, sec, r2, para, sortKey, anchorId
+            ORDER BY sortKey, anchorId
             SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
+            common_params,
         )
     elif lvl == "paragraph":
         rows = db.run_read(
@@ -300,12 +393,17 @@ def get_overview_subgraph(
                 OR toUpper(coalesce(p.systemName, '')) = $sys
                 OR toUpper(coalesce(p.system, '')) = $sys
               )
+              AND (size($node_types) = 0 OR coalesce(para.nodeType, labels(para)[0]) IN $node_types)
+            WITH para, coalesce(para.programId, '') + ':' + coalesce(para.name, '') AS sortKey, coalesce(para.id, elementId(para)) AS anchorId
+            WHERE $cursorKey IS NULL OR sortKey > $cursorKey OR (sortKey = $cursorKey AND anchorId > $cursorId)
             OPTIONAL MATCH (para)-[r:PERFORMS|CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|EXPOSES]->(t)
-            RETURN para, r, t
-            ORDER BY coalesce(para.programId, ''), para.name
+            WHERE (size($rel_types) = 0 OR type(r) IN $rel_types)
+              AND (size($node_types) = 0 OR coalesce(t.nodeType, labels(t)[0]) IN $node_types)
+            RETURN para, r, t, sortKey, anchorId
+            ORDER BY sortKey, anchorId
             SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
+            common_params,
         )
     else:  # variable
         rows = db.run_read(
@@ -320,26 +418,42 @@ def get_overview_subgraph(
                 OR toUpper(coalesce(v.projectName, '')) = $sys
                 OR toUpper(coalesce(p.system, '')) = $sys
               )
+              AND (size($node_types) = 0 OR coalesce(v.nodeType, labels(v)[0]) IN $node_types)
+            WITH p, rdef, v, coalesce(v.programId, v.tableName, '') + ':' + coalesce(v.name, '') AS sortKey, coalesce(v.id, elementId(v)) AS anchorId
+            WHERE $cursorKey IS NULL OR sortKey > $cursorKey OR (sortKey = $cursorKey AND anchorId > $cursorId)
             OPTIONAL MATCH (para:Paragraph)-[ru:USES]->(v)
             OPTIONAL MATCH (v)-[rc:CHILD_OF]->(parent:Variable)
-            RETURN p, rdef, v, ru, para, rc, parent
-            ORDER BY coalesce(v.programId, v.tableName, ''), v.name
+            RETURN p, rdef, v, ru, para, rc, parent, sortKey, anchorId
+            ORDER BY sortKey, anchorId
             SKIP $offset LIMIT $limit
             """,
-            {"prog": prog_filter, "sys": sys_filter, "offset": safe_offset, "limit": query_limit},
+            common_params,
         )
 
     has_more = len(rows) > capped_limit
     page_rows = rows[:capped_limit]
-    graph = _collect_subgraph(page_rows, max_nodes=capped_limit)
+    graph = _collect_subgraph(
+        page_rows,
+        max_nodes=capped_limit,
+        allowed_node_types=nt_filter or None,
+        allowed_rel_types=rt_filter or None,
+    )
+    next_cursor = None
+    if has_more and page_rows:
+        last = page_rows[-1]
+        next_cursor = _encode_cursor(str(last.get("sortKey") or ""), str(last.get("anchorId") or ""))
+
     graph["truncated"] = bool(graph["truncated"] or has_more)
     graph["hasMore"] = has_more
     graph["offset"] = safe_offset
     graph["limit"] = capped_limit
     graph["nextOffset"] = safe_offset + capped_limit if has_more else None
+    graph["nextCursor"] = next_cursor
     graph["level"] = lvl
     graph["programFilter"] = prog_filter
     graph["systemFilter"] = sys_filter
+    graph["nodeTypesFilter"] = nt_filter
+    graph["relTypesFilter"] = rt_filter
     return _cache_set(cache_key, graph)
 
 
@@ -349,6 +463,9 @@ def get_group_clusters(
     group_by: str = "system",
     limit: int = 80,
     offset: int = 0,
+    system_id: Optional[str] = None,
+    node_types: Optional[List[str]] = None,
+    rel_types: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Compute server-side cluster summaries & cross-cluster edges across all Neo4j pages."""
     gb = group_by.strip().lower()
@@ -357,7 +474,9 @@ def get_group_clusters(
 
     capped = max(5, min(limit, settings.graph_max_nodes))
     safe_offset = max(0, offset)
-    cache_key = ("groups", gb, capped, safe_offset)
+    sys_filter = system_id.strip().upper() if system_id and system_id.strip() else None
+    nt_filter, rt_filter = _normalize_filter_types(node_types, rel_types)
+    cache_key = ("groups", gb, capped, safe_offset, sys_filter, tuple(nt_filter), tuple(rt_filter))
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -368,32 +487,36 @@ def get_group_clusters(
             MATCH (n)
             WITH coalesce(n.systemName, n.system, CASE WHEN n:System THEN n.name END) AS grpKey, n
             WHERE grpKey IS NOT NULL AND NOT n:Enterprise
+              AND ($sys IS NULL OR toUpper(grpKey) = $sys OR toUpper(coalesce(n.projectName, '')) = $sys)
+              AND (size($node_types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $node_types)
             WITH toUpper(grpKey) AS grpKey,
                  count(DISTINCT n) AS nodeCount,
-                 count(DISTINCT CASE WHEN n:Program THEN n.id END) AS programCount,
+                 count(DISTINCT CASE WHEN n:Program OR n:Module THEN n.id END) AS programCount,
                  collect(DISTINCT coalesce(n.nodeType, labels(n)[0]))[0..8] AS sampleTypes
             ORDER BY nodeCount DESC, grpKey
             SKIP $offset LIMIT $limit
             RETURN grpKey, nodeCount, programCount, sampleTypes
             """,
-            {"offset": safe_offset, "limit": capped + 1},
+            {"sys": sys_filter, "node_types": nt_filter, "offset": safe_offset, "limit": capped + 1},
         )
     else:
         rows = db.run_read(
             """
             MATCH (n)
-            WITH coalesce(n.programId, CASE WHEN n:Program THEN n.name END) AS grpKey, n
+            WITH coalesce(n.programId, n.moduleName, CASE WHEN n:Program OR n:Module THEN n.name END) AS grpKey, n
             WHERE grpKey IS NOT NULL
+              AND ($sys IS NULL OR toUpper(coalesce(n.projectName, n.systemName, n.system, '')) = $sys)
+              AND (size($node_types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $node_types)
             WITH toUpper(grpKey) AS grpKey,
                  max(coalesce(n.systemName, n.system)) AS systemName,
                  count(DISTINCT n) AS nodeCount,
-                 count(DISTINCT CASE WHEN n:Paragraph OR n:Section THEN n.id END) AS unitCount,
+                 count(DISTINCT CASE WHEN n:Paragraph OR n:Section OR n:Function OR n:Class THEN n.id END) AS unitCount,
                  collect(DISTINCT coalesce(n.nodeType, labels(n)[0]))[0..8] AS sampleTypes
             ORDER BY nodeCount DESC, grpKey
             SKIP $offset LIMIT $limit
             RETURN grpKey, systemName, nodeCount, unitCount, sampleTypes
             """,
-            {"offset": safe_offset, "limit": capped + 1},
+            {"sys": sys_filter, "node_types": nt_filter, "offset": safe_offset, "limit": capped + 1},
         )
 
     has_more = len(rows) > capped
@@ -443,7 +566,8 @@ def get_group_clusters(
         if gb == "system":
             edge_rows = db.run_read(
                 """
-                MATCH (a)-[r:CALLS|READS|WRITES|REFERENCES]->(b)
+                MATCH (a)-[r:CALLS|READS|WRITES|REFERENCES|IMPORTS]->(b)
+                WHERE (size($rel_types) = 0 OR type(r) IN $rel_types)
                 WITH toUpper(coalesce(a.systemName, a.system, '')) AS srcGrp,
                      toUpper(coalesce(b.systemName, b.system, '')) AS dstGrp,
                      type(r) AS relType,
@@ -453,17 +577,19 @@ def get_group_clusters(
                 RETURN srcGrp, dstGrp, relType, edgeCount
                 LIMIT 200
                 """,
-                {"keys": keys},
+                {"keys": keys, "rel_types": rt_filter},
             )
         else:
             edge_rows = db.run_read(
                 """
-                MATCH (a:Program)-[r:CALLS]->(b:Program)
-                WHERE toUpper(a.name) IN $keys AND toUpper(b.name) IN $keys AND toUpper(a.name) <> toUpper(b.name)
-                RETURN toUpper(a.name) AS srcGrp, toUpper(b.name) AS dstGrp, 'CALLS' AS relType, count(r) AS edgeCount
+                MATCH (a)-[r:CALLS|IMPORTS|REFERENCES]->(b)
+                WHERE (a:Program OR a:Module) AND (b:Program OR b:Module)
+                  AND (size($rel_types) = 0 OR type(r) IN $rel_types)
+                  AND toUpper(a.name) IN $keys AND toUpper(b.name) IN $keys AND toUpper(a.name) <> toUpper(b.name)
+                RETURN toUpper(a.name) AS srcGrp, toUpper(b.name) AS dstGrp, type(r) AS relType, count(r) AS edgeCount
                 LIMIT 200
                 """,
-                {"keys": keys},
+                {"keys": keys, "rel_types": rt_filter},
             )
         for er in edge_rows:
             src_id = f"cluster:{gb}:{er['srcGrp']}"
@@ -495,6 +621,13 @@ def get_group_clusters(
     return _cache_set(cache_key, payload)
 
 
+def _build_fulltext_query(raw: str) -> Optional[str]:
+    tokens = re.findall(r"[A-Za-z0-9_]+", raw or "")
+    if not tokens:
+        return None
+    return " AND ".join(f"*{tok}*" for tok in tokens[:6])
+
+
 def search_entities(
     db: Neo4jManager,
     settings: Settings,
@@ -511,6 +644,35 @@ def search_entities(
     safe_offset = max(0, offset)
     valid_types = [t for t in (node_types or []) if t in VALID_NODE_TYPES]
     sys_filter = system_id.strip().upper() if system_id and system_id.strip() else None
+
+    ft_query = _build_fulltext_query(q)
+    if ft_query:
+        try:
+            ft_rows = db.run_read(
+                """
+                CALL db.index.fulltext.queryNodes('cognivex_entity_ft', $ftq) YIELD node AS n, score
+                WHERE (size($types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $types)
+                  AND (
+                    $sys IS NULL
+                    OR toUpper(coalesce(n.projectName, '')) = $sys
+                    OR toUpper(coalesce(n.systemName, '')) = $sys
+                  )
+                  AND (
+                    toLower(coalesce(n.name, '')) CONTAINS toLower($q)
+                    OR toLower(coalesce(n.condition, '')) CONTAINS toLower($q)
+                    OR toLower(coalesce(n.sourceFile, '')) CONTAINS toLower($q)
+                    OR toLower(coalesce(n.path, '')) CONTAINS toLower($q)
+                  )
+                RETURN n
+                ORDER BY score DESC, coalesce(n.nodeType, labels(n)[0]), n.name
+                SKIP $offset LIMIT $limit
+                """,
+                {"ftq": ft_query, "q": q, "types": valid_types, "sys": sys_filter, "offset": safe_offset, "limit": capped},
+            )
+            if ft_rows:
+                return [_serialize_node(r["n"], include_heavy=False) for r in ft_rows]
+        except Exception:
+            pass
 
     rows = db.run_read(
         """
@@ -571,28 +733,82 @@ def expand_node_neighborhood(
     node_id: str,
     limit: int = 50,
     offset: int = 0,
+    node_types: Optional[List[str]] = None,
+    rel_types: Optional[List[str]] = None,
+    cursor: Optional[str] = None,
 ) -> Dict[str, Any]:
     capped = max(5, min(limit, settings.graph_max_nodes))
     safe_offset = max(0, offset)
+    nt_filter, rt_filter = _normalize_filter_types(node_types, rel_types)
+    decoded_cursor = _decode_cursor(cursor)
+    cursor_key = decoded_cursor[0] if decoded_cursor else None
+    cursor_id = decoded_cursor[1] if decoded_cursor else None
+    effective_skip = 0 if decoded_cursor else safe_offset
+
     resolved_id = resolve_entity_lookup_id(db, node_id)
     rows = db.run_read(
         """
         MATCH (n)
         WHERE n.id = $node_id OR elementId(n) = $node_id
-        OPTIONAL MATCH (n)-[r_out]->(out_n)
-        OPTIONAL MATCH (in_n)-[r_in]->(n)
-        RETURN n, r_out, out_n, r_in, in_n
+        OPTIONAL MATCH (n)-[r]-(nbr)
+        WHERE (
+          r IS NULL
+          OR (
+            (size($rel_types) = 0 OR type(r) IN $rel_types)
+            AND (size($node_types) = 0 OR coalesce(nbr.nodeType, labels(nbr)[0]) IN $node_types)
+          )
+        )
+        WITH n, r, nbr,
+             coalesce(type(r), '') + ':' + coalesce(nbr.name, '') AS sortKey,
+             coalesce(nbr.id, elementId(nbr), '') AS anchorId
+        WHERE $cursorKey IS NULL OR sortKey > $cursorKey OR (sortKey = $cursorKey AND anchorId > $cursorId)
+        RETURN n, r, nbr, sortKey, anchorId
+        ORDER BY sortKey, anchorId
         SKIP $offset LIMIT $limit
         """,
-        {"node_id": resolved_id, "offset": safe_offset, "limit": capped + 1},
+        {
+            "node_id": resolved_id,
+            "node_types": nt_filter,
+            "rel_types": rt_filter,
+            "cursorKey": cursor_key,
+            "cursorId": cursor_id,
+            "offset": effective_skip,
+            "limit": capped + 1,
+        },
     )
     if not rows:
-        raise KeyError(f"Entity '{node_id}' not found in knowledge graph.")
+        # Return anchor node cleanly if cursor/filter excluded edges
+        anchor = db.run_read(
+            "MATCH (n) WHERE n.id = $node_id OR elementId(n) = $node_id RETURN n",
+            {"node_id": resolved_id},
+        )
+        if not anchor:
+            raise KeyError(f"Entity '{node_id}' not found in knowledge graph.")
+        graph = _collect_subgraph(anchor, max_nodes=capped)
+        graph["hasMore"] = False
+        graph["offset"] = safe_offset
+        graph["nextOffset"] = None
+        graph["nextCursor"] = None
+        graph["truncated"] = False
+        return graph
+
     has_more = len(rows) > capped
-    graph = _collect_subgraph(rows[:capped], max_nodes=capped)
+    page_rows = rows[:capped]
+    graph = _collect_subgraph(
+        page_rows,
+        max_nodes=capped,
+        allowed_node_types=None,  # always preserve clicked anchor n alongside filtered neighbors
+        allowed_rel_types=rt_filter or None,
+    )
+    next_cursor = None
+    if has_more and page_rows:
+        last = page_rows[-1]
+        next_cursor = _encode_cursor(str(last.get("sortKey") or ""), str(last.get("anchorId") or ""))
+
     graph["hasMore"] = has_more
     graph["offset"] = safe_offset
     graph["nextOffset"] = safe_offset + capped if has_more else None
+    graph["nextCursor"] = next_cursor
     graph["truncated"] = bool(graph["truncated"] or has_more)
     return graph
 

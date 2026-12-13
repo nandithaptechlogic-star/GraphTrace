@@ -39,9 +39,12 @@ export interface SubgraphResponse {
   offset?: number;
   limit?: number;
   nextOffset?: number | null;
+  nextCursor?: string | null;
   level?: string;
   programFilter?: string | null;
   systemFilter?: string | null;
+  nodeTypesFilter?: string[];
+  relTypesFilter?: string[];
 }
 
 export interface GroupClusterItem {
@@ -148,6 +151,25 @@ export interface AdminUserRecord extends AuthUser {
 export interface RoleDefinition {
   role: UserRole;
   permissions: string[];
+}
+
+export interface IngestJobRecord {
+  jobId: string;
+  origin: string;
+  projectName: string;
+  createdBy: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  stage: string;
+  discoveredFiles: number;
+  processedFiles: number;
+  succeededFiles: number;
+  failedFiles: number;
+  skippedFiles: number;
+  percent: number;
+  currentFile?: string | null;
+  cancelRequested: boolean;
+  error?: string | null;
+  result?: IngestResponse | null;
 }
 
 export interface IngestFileResult {

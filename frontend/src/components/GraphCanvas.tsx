@@ -255,6 +255,8 @@ export function GraphCanvas({
 
   const [zoomPercent, setZoomPercent] = useState(100);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
+  const themeRef = useRef<ThemeMode>(theme);
+  themeRef.current = theme;
 
   useEffect(() => {
     edgesMapRef.current = new Map(edges.map((e) => [e.id, e]));
@@ -314,14 +316,8 @@ export function GraphCanvas({
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
-    cy.style(buildCytoscapeStyles(theme));
-  }, [theme]);
 
-  useEffect(() => {
-    const cy = cyRef.current;
-    if (!cy) return;
-
-    const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+    const palette = themeRef.current === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
     const hasImpact = upstreamIds.size > 0 || downstreamIds.size > 0;
 
     const groupContainers = new Map<string, ElementDefinition>();
@@ -443,7 +439,33 @@ export function GraphCanvas({
       cy.fit(undefined, 36);
       setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
     }
-  }, [nodes, edges, layoutMode, groupMode, theme, serverGroups, clusterMapActive]);
+  }, [nodes, edges, layoutMode, groupMode, serverGroups, clusterMapActive]);
+
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+    cy.batch(() => {
+      cy.nodes().forEach((item) => {
+        const nodeEl = item as cytoscape.NodeSingular;
+        const ntype = nodeEl.data('nodeType') as string | undefined;
+        if (!ntype) return;
+        const st = palette[ntype] ?? {
+          bg: '#64748b',
+          border: '#334155',
+          text: '#ffffff',
+        };
+        nodeEl.data('bg', st.bg);
+        nodeEl.data('border', st.border);
+        nodeEl.data('textColor', st.text);
+      });
+    });
+    const styleApi = (cy as unknown as { style: (s?: unknown) => { update?: () => void } }).style;
+    if (typeof styleApi === 'function') {
+      const res = styleApi.call(cy, buildCytoscapeStyles(theme));
+      res?.update?.();
+    }
+  }, [theme]);
 
   useEffect(() => {
     const cy = cyRef.current;
@@ -772,6 +794,12 @@ export function GraphCanvas({
       {truncated && (
         <div className="canvas-banner">
           Showing bounded subgraph to keep rendering fast. Use filters, search, or double-click a node to expand.
+        </div>
+      )}
+
+      {layoutMode === 'dagre' && (groupMode !== 'none' || nodes.length > 45) && (
+        <div className="canvas-banner">
+          Dagre auto-switched to Concentric layout for {groupMode !== 'none' ? 'compound grouping' : 'large (>45 node) view'}.
         </div>
       )}
 

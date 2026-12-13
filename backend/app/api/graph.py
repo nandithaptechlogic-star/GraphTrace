@@ -52,8 +52,11 @@ def graph_overview(
     level: str = Query(default="system"),
     limit: int = Query(default=120, ge=10, le=500),
     offset: int = Query(default=0, ge=0, le=50000),
+    cursor: Optional[str] = Query(default=None),
     program_id: Optional[str] = Query(default=None),
     system_id: Optional[str] = Query(default=None),
+    node_types: Optional[List[str]] = Query(default=None),
+    rel_types: Optional[List[str]] = Query(default=None),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
@@ -66,6 +69,9 @@ def graph_overview(
             offset=offset,
             program_id=program_id,
             system_id=system_id,
+            node_types=node_types,
+            rel_types=rel_types,
+            cursor=cursor,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -76,11 +82,23 @@ def graph_groups(
     group_by: str = Query(default="system"),
     limit: int = Query(default=80, ge=5, le=200),
     offset: int = Query(default=0, ge=0, le=10000),
+    system_id: Optional[str] = Query(default=None),
+    node_types: Optional[List[str]] = Query(default=None),
+    rel_types: Optional[List[str]] = Query(default=None),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
     try:
-        return get_group_clusters(db, settings, group_by=group_by, limit=limit, offset=offset)
+        return get_group_clusters(
+            db,
+            settings,
+            group_by=group_by,
+            limit=limit,
+            offset=offset,
+            system_id=system_id,
+            node_types=node_types,
+            rel_types=rel_types,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -103,11 +121,25 @@ def graph_expand(
     node_id: str,
     limit: int = Query(default=50, ge=5, le=200),
     offset: int = Query(default=0, ge=0, le=10000),
+    cursor: Optional[str] = Query(default=None),
+    node_types: Optional[List[str]] = Query(default=None),
+    rel_types: Optional[List[str]] = Query(default=None),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
     try:
-        return expand_node_neighborhood(db, settings, node_id=node_id, limit=limit, offset=offset)
+        return expand_node_neighborhood(
+            db,
+            settings,
+            node_id=node_id,
+            limit=limit,
+            offset=offset,
+            node_types=node_types,
+            rel_types=rel_types,
+            cursor=cursor,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

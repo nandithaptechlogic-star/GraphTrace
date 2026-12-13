@@ -36,6 +36,11 @@ SCHEMA_STATEMENTS = [
     "CREATE INDEX func_name_idx IF NOT EXISTS FOR (n:Function) ON (n.name)",
     "CREATE INDEX endpoint_name_idx IF NOT EXISTS FOR (n:Endpoint) ON (n.name)",
     "CREATE INDEX trigger_name_idx IF NOT EXISTS FOR (n:Trigger) ON (n.name)",
+    "CREATE INDEX view_name_idx IF NOT EXISTS FOR (n:View) ON (n.name)",
+    "CREATE INDEX proc_name_idx IF NOT EXISTS FOR (n:StoredProcedure) ON (n.name)",
+    "CREATE INDEX column_name_idx IF NOT EXISTS FOR (n:Column) ON (n.name)",
+    "CREATE INDEX app_name_idx IF NOT EXISTS FOR (n:Application) ON (n.name)",
+    "CREATE FULLTEXT INDEX cognivex_entity_ft IF NOT EXISTS FOR (n:Enterprise|System|Application|Program|Section|Paragraph|Variable|File|BusinessRule|Copybook|Table|Column|View|StoredProcedure|Trigger|Module|Class|Function|Endpoint|DynamicCallTarget) ON EACH [n.name, n.condition, n.sourceFile, n.path]",
 ]
 
 

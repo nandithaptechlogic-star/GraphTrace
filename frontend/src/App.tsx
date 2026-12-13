@@ -80,7 +80,6 @@ export default function App() {
   const [groupMode, setGroupMode] = useState<GroupMode>('none');
   const [serverGroups, setServerGroups] = useState<GroupClusterItem[]>([]);
   const [clusterMapActive, setClusterMapActive] = useState(false);
-  const [expandState, setExpandState] = useState<{ nodeId: string; hasMore: boolean; nextOffset: number } | null>(null);
   const [expandedNodeIds, setExpandedNodeIds] = useState<Set<string>>(() => new Set());
   const expandSnapshotsRef = useRef<
     Array<{ nodeId: string; nodes: GraphNode[]; edges: GraphEdge[]; truncated: boolean }>
@@ -111,6 +110,9 @@ export default function App() {
   const [truncated, setTruncated] = useState(false);
   const [pageOffset, setPageOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [cursorStack, setCursorStack] = useState<Array<string | null>>([]);
+  const [currentCursor, setCurrentCursor] = useState<string | null>(null);
   const [graphLoading, setGraphLoading] = useState(false);
   const [graphError, setGraphError] = useState<string | null>(null);
 
@@ -136,6 +138,13 @@ export default function App() {
   const [aiQuestion, setAiQuestion] = useState('');
   const [aiResponse, setAiResponse] = useState<AIQueryResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
+
+  const [expandState, setExpandState] = useState<{
+    nodeId: string;
+    hasMore: boolean;
+    nextOffset: number;
+    nextCursor?: string | null;
+  } | null>(null);
 
   const overviewReqRef = useRef(0);
   const detailsReqRef = useRef(0);
@@ -172,8 +181,23 @@ export default function App() {
     }
   }, []);
 
+  const nodeTypesParam = useMemo(
+    () => (activeNodeTypes.size < DEFAULT_NODE_TYPES.length ? Array.from(activeNodeTypes) : undefined),
+    [activeNodeTypes],
+  );
+  const relTypesParam = useMemo(
+    () => (activeRelTypes.size < DEFAULT_REL_TYPES.length ? Array.from(activeRelTypes) : undefined),
+    [activeRelTypes],
+  );
+
   const loadOverview = useCallback(
-    async (targetLevel: AbstractionLevel, prog: string, offset = 0, sys = '') => {
+    async (
+      targetLevel: AbstractionLevel,
+      prog: string,
+      offset = 0,
+      sys = '',
+      cursor: string | null = null,
+    ) => {
       const reqId = ++overviewReqRef.current;
       setGraphLoading(true);
       setGraphError(null);
@@ -184,13 +208,27 @@ export default function App() {
       setExpandedNodeIds(new Set());
       try {
         const limit = targetLevel === 'variable' ? 80 : 140;
-        const res = await api.overview(targetLevel, limit, prog || undefined, offset, sys || undefined);
+        const res =
+          nodeTypesParam || relTypesParam || cursor
+            ? await api.overview(
+                targetLevel,
+                limit,
+                prog || undefined,
+                offset,
+                sys || undefined,
+                nodeTypesParam,
+                relTypesParam,
+                cursor,
+              )
+            : await api.overview(targetLevel, limit, prog || undefined, offset, sys || undefined);
         if (reqId !== overviewReqRef.current) return;
         setRawNodes(res.nodes);
         setRawEdges(res.edges);
         setTruncated(Boolean(res.truncated));
         setPageOffset(res.offset ?? offset);
         setHasMore(Boolean(res.hasMore));
+        setNextCursor(res.nextCursor ?? null);
+        setCurrentCursor(cursor);
       } catch (err) {
         if (reqId !== overviewReqRef.current) return;
         setGraphError(err instanceof Error ? err.message : 'Failed to load graph');
@@ -200,7 +238,7 @@ export default function App() {
         }
       }
     },
-    [],
+    [nodeTypesParam, relTypesParam],
   );
 
   useEffect(() => {
@@ -262,7 +300,8 @@ export default function App() {
 
   useEffect(() => {
     if (!authReady || !currentUser) return;
-    void loadOverview(level, programFilter, 0, systemFilter);
+    setCursorStack([]);
+    void loadOverview(level, programFilter, 0, systemFilter, null);
   }, [authReady, currentUser, level, programFilter, systemFilter, loadOverview]);
 
   useEffect(() => {
@@ -273,7 +312,7 @@ export default function App() {
     }
     let cancelled = false;
     void api
-      .groups(groupMode, 80)
+      .groups(groupMode, 80, 0, systemFilter || undefined, nodeTypesParam, relTypesParam)
       .then((res) => {
         if (!cancelled) {
           setServerGroups(res.groups);
@@ -285,19 +324,19 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [groupMode, stats?.totalNodes]);
+  }, [groupMode, stats?.totalNodes, systemFilter, nodeTypesParam, relTypesParam]);
 
   const handleToggleClusterMap = useCallback(async () => {
     if (groupMode === 'none' || typeof api.groups !== 'function') return;
     if (clusterMapActive) {
       setClusterMapActive(false);
-      await loadOverview(level, programFilter, 0, systemFilter);
+      await loadOverview(level, programFilter, 0, systemFilter, null);
       return;
     }
     setGraphLoading(true);
     setGraphError(null);
     try {
-      const res = await api.groups(groupMode, 80);
+      const res = await api.groups(groupMode, 80, 0, systemFilter || undefined, nodeTypesParam, relTypesParam);
       setServerGroups(res.groups);
       setRawNodes(res.clusterSubgraph.nodes);
       setRawEdges(res.clusterSubgraph.edges);
@@ -309,7 +348,7 @@ export default function App() {
     } finally {
       setGraphLoading(false);
     }
-  }, [clusterMapActive, groupMode, level, loadOverview, programFilter, systemFilter]);
+  }, [clusterMapActive, groupMode, level, loadOverview, nodeTypesParam, programFilter, relTypesParam, systemFilter]);
 
   const handleSelectNode = useCallback(async (nodeId: string) => {
     if (nodeId.startsWith('cluster:system:')) {
@@ -355,21 +394,24 @@ export default function App() {
   }, []);
 
   const handleExpandNode = useCallback(
-    async (nodeId: string, offset = 0) => {
+    async (nodeId: string, offset = 0, cursor: string | null = null) => {
       setGraphError(null);
       setClusterMapActive(false);
       const snapshotNodes = rawNodes;
       const snapshotEdges = rawEdges;
       const snapshotTruncated = truncated;
       try {
-        const sub = await api.expand(nodeId, 50, offset);
+        const sub =
+          nodeTypesParam || relTypesParam || cursor
+            ? await api.expand(nodeId, 50, offset, nodeTypesParam, relTypesParam, cursor)
+            : await api.expand(nodeId, 50, offset);
         const existingNodeIds = new Set(snapshotNodes.map((n) => n.id));
         const existingEdgeIds = new Set(snapshotEdges.map((e) => e.id));
         const addsElements =
           sub.nodes.some((n) => !existingNodeIds.has(n.id)) ||
           sub.edges.some((e) => !existingEdgeIds.has(e.id));
 
-        if (offset === 0 && (addsElements || sub.hasMore) && !expandSnapshotsRef.current.some((entry) => entry.nodeId === nodeId)) {
+        if (offset === 0 && !cursor && (addsElements || sub.hasMore) && !expandSnapshotsRef.current.some((entry) => entry.nodeId === nodeId)) {
           expandSnapshotsRef.current.push({
             nodeId,
             nodes: snapshotNodes,
@@ -387,17 +429,22 @@ export default function App() {
         }
         setExpandState(
           sub.hasMore
-            ? { nodeId, hasMore: true, nextOffset: sub.nextOffset ?? offset + 50 }
-            : { nodeId, hasMore: false, nextOffset: 0 },
+            ? {
+                nodeId,
+                hasMore: true,
+                nextOffset: sub.nextOffset ?? offset + 50,
+                nextCursor: sub.nextCursor ?? null,
+              }
+            : { nodeId, hasMore: false, nextOffset: 0, nextCursor: null },
         );
-        if (offset === 0) {
+        if (offset === 0 && !cursor) {
           await handleSelectNode(nodeId);
         }
       } catch (err) {
         setGraphError(err instanceof Error ? err.message : 'Failed to expand node');
       }
     },
-    [handleSelectNode, mergeSubgraph, rawEdges, rawNodes, truncated],
+    [handleSelectNode, mergeSubgraph, nodeTypesParam, rawEdges, rawNodes, relTypesParam, truncated],
   );
 
   const handleCollapseExpanded = useCallback(() => {
@@ -724,11 +771,14 @@ export default function App() {
             canCollapseSelected={expandedNodeIds.size > 0}
             onPrevPage={() => {
               const step = level === 'variable' ? 80 : 140;
-              void loadOverview(level, programFilter, Math.max(0, pageOffset - step), systemFilter);
+              const prevCursor = cursorStack.length > 0 ? cursorStack[cursorStack.length - 1] : null;
+              setCursorStack((prev) => prev.slice(0, -1));
+              void loadOverview(level, programFilter, Math.max(0, pageOffset - step), systemFilter, prevCursor);
             }}
             onNextPage={() => {
               const step = level === 'variable' ? 80 : 140;
-              void loadOverview(level, programFilter, pageOffset + step, systemFilter);
+              setCursorStack((prev) => [...prev, currentCursor]);
+              void loadOverview(level, programFilter, pageOffset + step, systemFilter, nextCursor);
             }}
             onLayoutChange={setLayoutMode}
             onGroupChange={(mode) => {
@@ -748,10 +798,10 @@ export default function App() {
               setInspectorTab('inspect');
               void handleSelectNode(id);
             }}
-            onExpandNode={(id) => void handleExpandNode(id, 0)}
+            onExpandNode={(id) => void handleExpandNode(id, 0, null)}
             onExpandMore={() => {
               if (selectedId && expandState?.nodeId === selectedId && expandState.hasMore) {
-                void handleExpandNode(selectedId, expandState.nextOffset);
+                void handleExpandNode(selectedId, expandState.nextOffset, expandState.nextCursor ?? null);
               }
             }}
             onCollapseExpanded={handleCollapseExpanded}

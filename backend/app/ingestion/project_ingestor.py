@@ -10,7 +10,8 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
-from typing import Any, Dict, List, Optional, Union
+import threading
+from typing import Any, Callable, Dict, List, Optional, Union
 from urllib.parse import quote
 import zipfile
 
@@ -43,6 +44,7 @@ MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 MAX_SINGLE_EXTRACTED_FILE_BYTES = 5 * 1024 * 1024
 MAX_PROJECT_FILES = 1000
+MAX_ASYNC_PROJECT_FILES = 5000
 STREAM_CHUNK_BYTES = 65536
 
 logger = logging.getLogger("cognivex.ingest")
@@ -54,6 +56,10 @@ GITHUB_URL_RE = re.compile(
 
 class ProjectIngestionError(ValueError):
     """Raised when a GitHub URL, ZIP archive, or project input fails safety validation."""
+
+
+class IngestionCancelledError(RuntimeError):
+    """Raised when an asynchronous ingestion job is cancelled by the operator."""
 
 
 def _sanitize_token_text(text: str, token: Optional[str], extra_secrets: Optional[List[str]] = None) -> str:
@@ -81,12 +87,17 @@ def discover_and_ingest_project(
     commit: Optional[str] = None,
     explicit_system: Optional[str] = None,
     exclude_edge_cases: bool = False,
+    max_files: int = MAX_PROJECT_FILES,
+    cancel_event: Optional[threading.Event] = None,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """Discover supported COBOL and SQL DDL artifacts recursively and ingest them into Neo4j."""
     ensure_schema(db)
 
     all_files: List[Path] = []
     for p in sorted(root_dir.rglob("*")):
+        if cancel_event is not None and cancel_event.is_set():
+            raise IngestionCancelledError("Ingestion job cancelled during file discovery.")
         if not p.is_file():
             continue
         rel_parts = p.relative_to(root_dir).parts
@@ -95,10 +106,13 @@ def discover_and_ingest_project(
         if exclude_edge_cases and "edge_cases" in rel_parts:
             continue
         all_files.append(p)
-        if len(all_files) > MAX_PROJECT_FILES:
+        if len(all_files) > max_files:
             raise ProjectIngestionError(
-                f"Project exceeds maximum discoverable file limit ({MAX_PROJECT_FILES})."
+                f"Project exceeds maximum discoverable file limit ({max_files})."
             )
+
+    if progress_cb is not None:
+        progress_cb({"discoveredFiles": len(all_files), "processedFiles": 0, "stage": "parsing"})
 
     copybook_dirs = sorted({p.parent for p in all_files if p.suffix.lower() == ".cpy"})
 
@@ -133,9 +147,24 @@ def discover_and_ingest_project(
     if origin == "samples":
         migrate_legacy_cobol_nodes(db, target_project="DEFAULT")
 
-    for fpath in all_files:
+    for idx, fpath in enumerate(all_files, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise IngestionCancelledError(f"Ingestion job cancelled at file {idx}/{len(all_files)}.")
         rel_path = str(fpath.relative_to(root_dir)).replace("\\", "/")
         ext = fpath.suffix.lower()
+
+        if progress_cb is not None and (idx == 1 or idx % 20 == 0 or idx == len(all_files)):
+            progress_cb(
+                {
+                    "discoveredFiles": len(all_files),
+                    "processedFiles": idx - 1,
+                    "succeededFiles": sum(1 for r in results if r.get("status") == "ok"),
+                    "failedFiles": sum(1 for r in results if r.get("status") == "error"),
+                    "skippedFiles": sum(unsupported_by_ext.values()),
+                    "currentFile": rel_path,
+                    "stage": "parsing",
+                }
+            )
 
         if ext == ".cpy":
             copybooks_found.append(rel_path)
@@ -248,6 +277,9 @@ def ingest_zip_archive(
     archive_name: str,
     settings: Settings,
     explicit_system: Optional[str] = None,
+    max_files: int = MAX_PROJECT_FILES,
+    cancel_event: Optional[threading.Event] = None,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """Safely extract a project ZIP archive with streamed size, ZIP-slip, and symlink protection."""
     if isinstance(zip_source, Path):
@@ -272,11 +304,13 @@ def ingest_zip_archive(
     with zf, tempfile.TemporaryDirectory(prefix="cognivex_zip_") as tmpdir:
         extract_root = Path(tmpdir).resolve()
         infos = zf.infolist()
-        if len(infos) > MAX_PROJECT_FILES:
-            raise ProjectIngestionError(f"ZIP contains {len(infos)} entries (limit {MAX_PROJECT_FILES}).")
+        if len(infos) > max_files:
+            raise ProjectIngestionError(f"ZIP contains {len(infos)} entries (limit {max_files}).")
 
         total_uncompressed = 0
         for info in infos:
+            if cancel_event is not None and cancel_event.is_set():
+                raise IngestionCancelledError("ZIP extraction cancelled.")
             if info.is_dir():
                 continue
             # Reject symlinks (external_attr Unix mode 0120000)
@@ -333,6 +367,9 @@ def ingest_zip_archive(
             origin="zip",
             repo_url=archive_name,
             explicit_system=explicit_system,
+            max_files=max_files,
+            cancel_event=cancel_event,
+            progress_cb=progress_cb,
         )
 
 
@@ -343,6 +380,9 @@ def ingest_github_repo(
     access_token: Optional[str],
     settings: Settings,
     explicit_system: Optional[str] = None,
+    max_files: int = MAX_PROJECT_FILES,
+    cancel_event: Optional[threading.Event] = None,
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """Shallow-clone a public or token-authorized private GitHub repository and ingest it."""
     cleaned_url = (repo_url or "").strip()
@@ -436,4 +476,7 @@ def ingest_github_repo(
             branch=resolved_branch,
             commit=resolved_commit,
             explicit_system=explicit_system,
+            max_files=max_files,
+            cancel_event=cancel_event,
+            progress_cb=progress_cb,
         )

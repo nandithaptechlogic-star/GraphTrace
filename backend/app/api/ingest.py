@@ -16,6 +16,7 @@ from app.db.neo4j_client import Neo4jManager
 from app.db.schema import ensure_schema
 from app.ingestion.code_parser import CODE_PARSER_EXTENSIONS, MANIFEST_NAMES
 from app.ingestion.graph_ingestor import delete_project_graph, ingest_directory, migrate_legacy_cobol_nodes
+from app.ingestion.job_manager import DuplicateJobError, ingest_job_manager
 from app.ingestion.mariadb_ingestor import MariaDBIngestionError, ingest_mariadb_schema
 from app.ingestion.parser_service import ALLOWED_UPLOAD_EXTENSIONS
 from app.ingestion.project_ingestor import (
@@ -271,4 +272,110 @@ def delete_project_entities(
     try:
         return delete_project_graph(db, project_name)
     except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/jobs")
+def list_ingest_jobs(
+    user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
+):
+    return {"jobs": ingest_job_manager.list_jobs()}
+
+
+@router.get("/jobs/{job_id}")
+def get_ingest_job(
+    job_id: str,
+    user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
+):
+    try:
+        return ingest_job_manager.get_job(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/jobs/{job_id}/cancel", dependencies=[Depends(verify_ingest_key)])
+def cancel_ingest_job(
+    job_id: str,
+    user: AuthenticatedUser = Depends(require_role("operator", "admin")),
+):
+    try:
+        job = ingest_job_manager.get_job(job_id)
+        enforce_project_permission(user, job.get("projectName"))
+        return ingest_job_manager.cancel_job(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/jobs/zip", status_code=202, dependencies=[Depends(verify_ingest_key)])
+async def submit_zip_ingest_job(
+    file: UploadFile = File(...),
+    system_name: Optional[str] = Form(default=None),
+    user: AuthenticatedUser = Depends(require_role("operator", "admin")),
+    settings: Settings = Depends(get_settings),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    fname = file.filename or "project.zip"
+    if not fname.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Only .zip archives are accepted on this endpoint.")
+    enforce_project_permission(user, system_name or Path(fname).stem)
+
+    total = 0
+    tmp_file = tempfile.NamedTemporaryFile(prefix="cognivex_async_zip_", suffix=".zip", delete=False)
+    tmp_path = Path(tmp_file.name)
+    try:
+        with tmp_file:
+            while True:
+                chunk = await file.read(STREAM_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_ARCHIVE_BYTES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"ZIP archive exceeds {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB limit.",
+                    )
+                tmp_file.write(chunk)
+        if total == 0:
+            raise HTTPException(status_code=400, detail="Uploaded ZIP archive is empty.")
+        return ingest_job_manager.submit_zip_job(
+            db=db,
+            settings=settings,
+            temp_zip_path=tmp_path,
+            archive_name=fname,
+            explicit_system=system_name,
+            created_by=user.username,
+        )
+    except DuplicateJobError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except HTTPException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/jobs/github", status_code=202, dependencies=[Depends(verify_ingest_key)])
+def submit_github_ingest_job(
+    payload: GitHubIngestRequest,
+    user: AuthenticatedUser = Depends(require_role("operator", "admin")),
+    settings: Settings = Depends(get_settings),
+    db: Neo4jManager = Depends(get_db_manager),
+):
+    repo_slug = payload.repo_url.rstrip("/").split("/")[-1].removesuffix(".git")
+    enforce_project_permission(user, payload.system_name or repo_slug)
+    try:
+        return ingest_job_manager.submit_github_job(
+            db=db,
+            settings=settings,
+            repo_url=payload.repo_url,
+            branch=payload.branch,
+            access_token=payload.access_token,
+            explicit_system=payload.system_name,
+            created_by=user.username,
+        )
+    except DuplicateJobError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ProjectIngestionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

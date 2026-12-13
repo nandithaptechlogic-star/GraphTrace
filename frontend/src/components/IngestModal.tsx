@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { IngestResponse } from '../types/graph';
+import type { IngestJobRecord, IngestResponse } from '../types/graph';
 
 interface IngestModalProps {
   open: boolean;
@@ -39,8 +39,38 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
   const [systemName, setSystemName] = useState('');
   const [ingestKey, setIngestKey] = useState('');
   const [loading, setLoading] = useState(false);
+  const [useBackgroundJob, setUseBackgroundJob] = useState(true);
+  const [activeJob, setActiveJob] = useState<IngestJobRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<IngestResponse | null>(null);
+
+  useEffect(() => {
+    if (!activeJob || (activeJob.status !== 'queued' && activeJob.status !== 'running')) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void api
+        .getIngestJob(activeJob.jobId)
+        .then((job) => {
+          if (cancelled) return;
+          setActiveJob(job);
+          if (job.status === 'completed') {
+            setLoading(false);
+            if (job.result) setReport(job.result);
+            onIngestComplete();
+          } else if (job.status === 'failed' || job.status === 'cancelled') {
+            setLoading(false);
+            if (job.error) setError(job.error);
+          }
+        })
+        .catch(() => {
+          // Keep polling on transient read hiccup
+        });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeJob, onIngestComplete]);
 
   useEffect(() => {
     if (!open) return;
@@ -123,13 +153,20 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
     }
     setLoading(true);
     setError(null);
+    setReport(null);
+    setActiveJob(null);
     try {
+      if (useBackgroundJob && typeof api.submitZipJob === 'function') {
+        const job = await api.submitZipJob(zipFile, systemName || undefined, ingestKey || undefined);
+        setActiveJob(job);
+        return;
+      }
       const res = await api.ingestZip(zipFile, systemName || undefined, ingestKey || undefined);
       setReport(res);
       onIngestComplete();
+      setLoading(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ZIP archive ingestion failed');
-    } finally {
       setLoading(false);
     }
   };
@@ -142,23 +179,39 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
     }
     setLoading(true);
     setError(null);
+    setReport(null);
+    setActiveJob(null);
     try {
-      const res = await api.ingestGithub(
-        {
-          repo_url: repoUrl.trim(),
-          branch: branch.trim() || undefined,
-          system_name: systemName.trim() || undefined,
-          access_token: githubToken.trim() || undefined,
-        },
-        ingestKey || undefined,
-      );
+      const payload = {
+        repo_url: repoUrl.trim(),
+        branch: branch.trim() || undefined,
+        system_name: systemName.trim() || undefined,
+        access_token: githubToken.trim() || undefined,
+      };
+      if (useBackgroundJob && typeof api.submitGithubJob === 'function') {
+        const job = await api.submitGithubJob(payload, ingestKey || undefined);
+        setActiveJob(job);
+        setGithubToken('');
+        return;
+      }
+      const res = await api.ingestGithub(payload, ingestKey || undefined);
       setReport(res);
       setGithubToken('');
       onIngestComplete();
+      setLoading(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'GitHub repository ingestion failed');
-    } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCancelActiveJob = async () => {
+    if (!activeJob) return;
+    try {
+      const updated = await api.cancelIngestJob(activeJob.jobId, ingestKey || undefined);
+      setActiveJob(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to cancel ingestion job');
     }
   };
 
@@ -395,6 +448,14 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
                 onChange={(e) => setIngestKey(e.target.value)}
               />
             </div>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={useBackgroundJob}
+                onChange={(e) => setUseBackgroundJob(e.target.checked)}
+              />
+              <span>Run as bounded background job (supports up to 5,000 files with progress &amp; cancel)</span>
+            </label>
             <button type="submit" className="btn-primary-sm" disabled={loading}>
               <Archive size={14} /> {loading ? 'Extracting & Parsing...' : 'Extract & Ingest ZIP'}
             </button>
@@ -442,10 +503,37 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
                 autoComplete="off"
               />
             </div>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={useBackgroundJob}
+                onChange={(e) => setUseBackgroundJob(e.target.checked)}
+              />
+              <span>Run as bounded background job (supports up to 5,000 files with progress &amp; cancel)</span>
+            </label>
             <button type="submit" className="btn-primary-sm" disabled={loading}>
               <GitBranch size={14} /> {loading ? 'Cloning & Analyzing...' : 'Clone & Ingest Repository'}
             </button>
           </form>
+        )}
+
+        {activeJob && (
+          <div className="kv-card stack-sm" data-testid="async-job-progress">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <strong>
+                Job {activeJob.jobId} ({activeJob.projectName}) — {activeJob.status.toUpperCase()}
+              </strong>
+              {(activeJob.status === 'queued' || activeJob.status === 'running') && (
+                <button type="button" className="btn-secondary-sm" onClick={() => void handleCancelActiveJob()}>
+                  Cancel Job
+                </button>
+              )}
+            </div>
+            <div className="muted-text">
+              Stage: {activeJob.stage} &bull; {activeJob.processedFiles}/{activeJob.discoveredFiles || '?'} files ({activeJob.percent}%)
+              {activeJob.currentFile ? ` • ${activeJob.currentFile}` : ''}
+            </div>
+          </div>
         )}
 
         {tab === 'mariadb' && (
