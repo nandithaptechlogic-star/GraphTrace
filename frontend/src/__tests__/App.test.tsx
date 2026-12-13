@@ -658,9 +658,12 @@ describe('CogniVex App UI & State Regression Suite', () => {
     expect(screen.getByRole('button', { name: /Which tables or views exist/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Which modules or endpoints exist/i })).toBeInTheDocument();
 
-    // Verify Minimap & Smart Force (fCoSE) layout option render & toggle cleanly
+    // Verify Minimap & layout options (fCoSE, COSE, Breadth-First BFS) render & toggle cleanly
     expect(screen.getByTestId('graph-minimap')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /Smart Force \(fCoSE\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Breadth-First \(BFS\)/i })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Graph layout'), { target: { value: 'breadthfirst' } });
+    expect((screen.getByLabelText('Graph layout') as HTMLSelectElement).value).toBe('breadthfirst');
     fireEvent.click(screen.getByRole('button', { name: /Toggle graph minimap/i }));
     expect(screen.queryByTestId('graph-minimap')).not.toBeInTheDocument();
   });

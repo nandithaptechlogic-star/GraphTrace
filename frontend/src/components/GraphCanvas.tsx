@@ -32,7 +32,7 @@ import {
 cytoscape.use(dagre);
 cytoscape.use(fcose);
 
-export type LayoutMode = 'dagre' | 'fcose' | 'cose' | 'concentric';
+export type LayoutMode = 'cose' | 'fcose' | 'breadthfirst' | 'concentric' | 'dagre';
 export type GroupMode = 'none' | 'system' | 'program';
 export type { ThemeMode };
 
@@ -306,6 +306,8 @@ export function GraphCanvas({
   const onExpandRef = useRef(onExpandNode);
   const edgesMapRef = useRef<Map<string, GraphEdge>>(new Map());
   const nodesMapRef = useRef<Map<string, GraphNode>>(new Map());
+  const topologySigRef = useRef<string>('');
+  const activeLayoutRef = useRef<{ stop?: () => void } | null>(null);
   onSelectRef.current = onSelectNode;
   onClearRef.current = onClearSelection;
   onExpandRef.current = onExpandNode;
@@ -644,10 +646,27 @@ export function GraphCanvas({
       }),
     ];
 
-    cy.elements().remove();
-    cy.add(elements);
+    const topologySig = `${nodes.map((n) => n.id).join(',')}::${edges.map((e) => e.id).join(',')}::${groupMode}::${clusterMapActive ? 1 : 0}::${serverGroups.length}`;
+    const isLayoutOnlySwitch = topologySig === topologySigRef.current && cy.nodes().length > 0;
+    topologySigRef.current = topologySig;
+
+    if (!isLayoutOnlySwitch) {
+      cy.elements().remove();
+      cy.add(elements);
+    }
 
     if (nodes.length > 0) {
+      activeLayoutRef.current?.stop?.();
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const shouldAnimate =
+        !prefersReducedMotion && (isLayoutOnlySwitch ? nodes.length <= 350 : nodes.length <= 180);
+      const animOpts = shouldAnimate
+        ? { animate: true, animationDuration: isLayoutOnlySwitch ? 620 : 480, animationEasing: 'ease-out-cubic' }
+        : { animate: false };
+
       const effectiveLayout =
         groupMode !== 'none' && layoutMode === 'dagre'
           ? 'concentric'
@@ -656,13 +675,13 @@ export function GraphCanvas({
             : layoutMode;
       const layoutOptions =
         effectiveLayout === 'dagre'
-          ? { name: 'dagre', rankDir: 'LR', nodeSep: 70, rankSep: 140, edgeSep: 25, animate: false }
+          ? { name: 'dagre', rankDir: 'LR', nodeSep: 70, rankSep: 140, edgeSep: 25, fit: true, padding: 40, ...animOpts }
           : effectiveLayout === 'fcose'
             ? {
                 name: 'fcose',
                 quality: 'default',
-                animate: false,
-                randomize: true,
+                randomize: !isLayoutOnlySwitch,
+                fit: true,
                 nodeRepulsion: 22000,
                 idealEdgeLength: 118,
                 nodeSeparation: 110,
@@ -673,34 +692,69 @@ export function GraphCanvas({
                 tilingPaddingHorizontal: 64,
                 gravity: 0.22,
                 padding: 48,
+                ...animOpts,
               }
-            : effectiveLayout === 'concentric'
-              ? { name: 'concentric', minNodeSpacing: 56, animate: false, padding: 36, avoidOverlap: true }
-              : {
-                  name: 'cose',
-                  animate: false,
-                  randomize: true,
+            : effectiveLayout === 'breadthfirst'
+              ? {
+                  name: 'breadthfirst',
+                  directed: true,
+                  circle: false,
+                  grid: true,
+                  spacingFactor: 1.35,
+                  avoidOverlap: true,
+                  nodeDimensionsIncludeLabels: true,
                   fit: true,
                   padding: 44,
-                  componentSpacing: 85,
-                  nodeRepulsion: 28000,
-                  nodeOverlap: 22,
-                  idealEdgeLength: 96,
-                  edgeElasticity: 120,
-                  nestingFactor: 1.2,
-                  gravity: 0.35,
-                  numIter: 1200,
-                  initialTemp: 1000,
-                  coolingFactor: 0.99,
-                  minTemp: 1.0,
-                };
+                  ...animOpts,
+                }
+              : effectiveLayout === 'concentric'
+                ? {
+                    name: 'concentric',
+                    minNodeSpacing: 56,
+                    padding: 40,
+                    avoidOverlap: true,
+                    fit: true,
+                    ...animOpts,
+                  }
+                : {
+                    name: 'cose',
+                    randomize: !isLayoutOnlySwitch,
+                    fit: true,
+                    padding: 44,
+                    componentSpacing: 85,
+                    nodeRepulsion: 28000,
+                    nodeOverlap: 22,
+                    idealEdgeLength: 96,
+                    edgeElasticity: 120,
+                    nestingFactor: 1.2,
+                    gravity: 0.35,
+                    numIter: 1200,
+                    initialTemp: 1000,
+                    coolingFactor: 0.99,
+                    minTemp: 1.0,
+                    ...animOpts,
+                  };
 
-      cy.layout(layoutOptions as cytoscape.LayoutOptions).run();
-      cy.fit(undefined, 36);
-      setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
-      drawMinimap();
+      const layoutRunner = cy.layout(layoutOptions as cytoscape.LayoutOptions) as unknown as {
+        run: () => void;
+        one?: (evt: string, cb: () => void) => void;
+        stop?: () => void;
+      };
+      activeLayoutRef.current = layoutRunner;
+      const syncViewport = () => {
+        setZoomPercent(Math.max(1, Math.round(cy.zoom() * 100)));
+        drawMinimapRef.current();
+      };
+      layoutRunner.one?.('layoutstop', syncViewport);
+      layoutRunner.run();
+      if (!shouldAnimate) {
+        cy.fit(undefined, 36);
+        syncViewport();
+      } else {
+        drawMinimapRef.current();
+      }
     }
-  }, [nodes, edges, layoutMode, groupMode, serverGroups, clusterMapActive, drawMinimap]);
+  }, [nodes, edges, layoutMode, groupMode, serverGroups, clusterMapActive]);
 
   useEffect(() => {
     const cy = cyRef.current;
@@ -957,10 +1011,11 @@ export function GraphCanvas({
             onChange={(e) => onLayoutChange(e.target.value as LayoutMode)}
             className="select-compact"
           >
-            <option value="dagre">Hierarchical (Dagre)</option>
-            <option value="fcose">Smart Force (fCoSE)</option>
             <option value="cose">Force-Directed (COSE)</option>
+            <option value="fcose">Smart Force (fCoSE)</option>
+            <option value="breadthfirst">Breadth-First (BFS)</option>
             <option value="concentric">Concentric</option>
+            <option value="dagre">Hierarchical (Dagre)</option>
           </select>
           <label className="toolbar-label" style={{ marginLeft: 4 }}>Group</label>
           <select
