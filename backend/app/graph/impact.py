@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Literal, Set, Tuple
 
 from app.config import Settings
 from app.db.neo4j_client import Neo4jManager
-from app.graph.queries import _serialize_node
+from app.graph.queries import _serialize_node, resolve_entity_lookup_id
 
 IMPACT_REL_TYPES = [
     "CALLS", "DYNAMIC_CALLS", "PERFORMS", "READS", "WRITES", "USES", "APPLIES",
@@ -170,9 +170,10 @@ def analyze_impact(
     direction: Literal["upstream", "downstream", "both"] = "both",
     max_depth: int = 4,
 ) -> Dict[str, Any]:
+    resolved_id = resolve_entity_lookup_id(db, node_id)
     rows = db.run_read(
         "MATCH (n) WHERE n.id = $node_id OR elementId(n) = $node_id RETURN n",
-        {"node_id": node_id},
+        {"node_id": resolved_id},
     )
     if not rows:
         raise KeyError(f"Entity '{node_id}' not found in knowledge graph.")

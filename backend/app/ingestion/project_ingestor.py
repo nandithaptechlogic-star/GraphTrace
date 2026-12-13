@@ -19,7 +19,11 @@ from app.db.neo4j_client import Neo4jManager
 from app.db.schema import ensure_schema
 from app.ingestion.code_ingestor import ingest_parsed_code_project
 from app.ingestion.code_parser import CODE_PARSER_EXTENSIONS, MANIFEST_NAMES, parse_code_artifact
-from app.ingestion.graph_ingestor import ingest_parsed_program
+from app.ingestion.graph_ingestor import (
+    ingest_parsed_program,
+    migrate_legacy_cobol_nodes,
+    resolve_project_namespace,
+)
 from app.ingestion.parser_service import (
     ALLOWED_SQL_EXTENSIONS,
     COBOL_PROGRAM_EXTENSIONS,
@@ -111,11 +115,23 @@ def discover_and_ingest_project(
     copybooks_found: List[str] = []
     parsed_code_batch: List[Dict[str, Any]] = []
 
-    project_ns = (
-        explicit_system.strip().upper()
-        if explicit_system and explicit_system.strip() and origin != "samples"
-        else None
-    )
+    if explicit_system and explicit_system.strip():
+        project_ns = explicit_system.strip().upper()
+    elif origin == "samples":
+        project_ns = "DEFAULT"
+    elif repo_url:
+        raw_ref = repo_url.rstrip("/")
+        stem = Path(raw_ref).stem if raw_ref.lower().endswith(".zip") else raw_ref.split("/")[-1].removesuffix(".git")
+        project_ns = (stem or "PROJECT").strip().upper()
+    elif origin == "folder" and all_files:
+        top_dirs = {p.relative_to(root_dir).parts[0] for p in all_files if len(p.relative_to(root_dir).parts) > 1}
+        project_ns = next(iter(top_dirs)).upper() if len(top_dirs) == 1 else "DEFAULT"
+    else:
+        project_ns = "DEFAULT"
+
+    sql_project_ns = None if (project_ns == "DEFAULT" and origin == "samples") else project_ns
+    if origin == "samples":
+        migrate_legacy_cobol_nodes(db, target_project="DEFAULT")
 
     for fpath in all_files:
         rel_path = str(fpath.relative_to(root_dir)).replace("\\", "/")
@@ -141,6 +157,7 @@ def discover_and_ingest_project(
                     parsed,
                     explicit_system=explicit_system,
                     project_meta=project_meta,
+                    project_name=project_ns,
                 )
                 res["language"] = "COBOL"
                 res["relativePath"] = rel_path
@@ -162,7 +179,7 @@ def discover_and_ingest_project(
                 parsed_sql,
                 explicit_system=explicit_system,
                 project_meta=project_meta,
-                project_name=project_ns,
+                project_name=sql_project_ns,
             )
             res["relativePath"] = rel_path
             results.append(res)
@@ -196,7 +213,7 @@ def discover_and_ingest_project(
 
     code_graph_summary = None
     if parsed_code_batch:
-        code_proj = project_ns or (repo_url.rstrip("/").split("/")[-1].replace(".git", "") if repo_url else Path(root_dir).name) or "PROJECT"
+        code_proj = resolve_project_namespace(project_ns, explicit_system)
         code_graph_summary = ingest_parsed_code_project(
             db=db,
             parsed_files=parsed_code_batch,

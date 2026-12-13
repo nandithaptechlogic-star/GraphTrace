@@ -75,7 +75,7 @@ def test_unsupported_ambiguous_and_insufficient_evidence():
     assert r_acct.status_code == 200
     d_acct = r_acct.json()
     assert d_acct["status"] == "ok"
-    assert [e["id"] for e in d_acct["resolvedEntities"]] == ["prog:ACCTMGR"]
+    assert [e["id"] for e in d_acct["resolvedEntities"]] == ["prog:DEFAULT:ACCTMGR"]
     assert "BATCHSET" in d_acct["answer"].upper()
 
     r_interest = client.post("/api/ai/query", json={"question": "Where is the interest rule applied?"})

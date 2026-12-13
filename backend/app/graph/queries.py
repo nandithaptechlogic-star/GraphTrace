@@ -148,7 +148,8 @@ def get_graph_stats(db: Neo4jManager, project: Optional[str] = None) -> Dict[str
         node_rows = db.run_read(
             """
             MATCH (n)
-            WHERE toUpper(coalesce(n.projectName, n.systemName, '')) = $proj
+            WHERE toUpper(coalesce(n.projectName, '')) = $proj
+               OR toUpper(coalesce(n.systemName, '')) = $proj
             RETURN coalesce(n.nodeType, labels(n)[0]) AS nodeType, count(n) AS count
             ORDER BY count DESC
             """,
@@ -157,8 +158,8 @@ def get_graph_stats(db: Neo4jManager, project: Optional[str] = None) -> Dict[str
         rel_rows = db.run_read(
             """
             MATCH (a)-[r]->(b)
-            WHERE toUpper(coalesce(a.projectName, a.systemName, '')) = $proj
-              AND toUpper(coalesce(b.projectName, b.systemName, '')) = $proj
+            WHERE (toUpper(coalesce(a.projectName, '')) = $proj OR toUpper(coalesce(a.systemName, '')) = $proj)
+              AND (toUpper(coalesce(b.projectName, '')) = $proj OR toUpper(coalesce(b.systemName, '')) = $proj)
             RETURN type(r) AS relType, count(r) AS count
             ORDER BY count DESC
             """,
@@ -217,7 +218,7 @@ def get_overview_subgraph(
         rows = db.run_read(
             """
             MATCH (e:Enterprise)-[r:HAS_SYSTEM]->(s:System)
-            WHERE $sys IS NULL OR toUpper(coalesce(s.projectName, s.name, '')) = $sys
+            WHERE $sys IS NULL OR toUpper(coalesce(s.projectName, '')) = $sys OR toUpper(coalesce(s.name, '')) = $sys
             RETURN e, r, s
             ORDER BY s.name
             SKIP $offset LIMIT $limit
@@ -229,7 +230,13 @@ def get_overview_subgraph(
             """
             MATCH (s:System)-[r1:CONTAINS_PROGRAM|CONTAINS]->(p)
             WHERE any(lbl IN labels(p) WHERE lbl IN ['Program', 'Module', 'Application', 'Table', 'View', 'StoredProcedure', 'Trigger'])
-              AND ($sys IS NULL OR toUpper(coalesce(s.projectName, s.name, '')) = $sys OR toUpper(coalesce(p.projectName, p.systemName, '')) = $sys)
+              AND (
+                $sys IS NULL
+                OR toUpper(coalesce(s.projectName, '')) = $sys
+                OR toUpper(coalesce(s.name, '')) = $sys
+                OR toUpper(coalesce(p.projectName, '')) = $sys
+                OR toUpper(coalesce(p.systemName, '')) = $sys
+              )
               AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
             OPTIONAL MATCH (p)-[r2:CALLS|READS|WRITES|REFERENCES|IMPORTS|TESTS|HAS_TRIGGER]->(target)
             WHERE any(lbl IN labels(target) WHERE lbl IN ['Program', 'Module', 'File', 'Table', 'View', 'StoredProcedure', 'Trigger', 'Endpoint'])
@@ -245,7 +252,12 @@ def get_overview_subgraph(
             MATCH (p)
             WHERE (p:Program OR p:Module OR p:Table)
               AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
-              AND ($sys IS NULL OR toUpper(coalesce(p.projectName, p.systemName, p.system, '')) = $sys)
+              AND (
+                $sys IS NULL
+                OR toUpper(coalesce(p.projectName, '')) = $sys
+                OR toUpper(coalesce(p.systemName, '')) = $sys
+                OR toUpper(coalesce(p.system, '')) = $sys
+              )
             OPTIONAL MATCH (p)-[r:CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|INCLUDES|IMPORTS|TESTS|REFERENCES|HAS_TRIGGER|EXPOSES|DEFINES]->(t)
             WHERE any(lbl IN labels(t) WHERE lbl IN ['Program', 'Module', 'Class', 'Function', 'DynamicCallTarget', 'File', 'Table', 'View', 'StoredProcedure', 'Trigger', 'Endpoint', 'Copybook', 'BusinessRule', 'Rule'])
             RETURN p, r, t
@@ -261,7 +273,12 @@ def get_overview_subgraph(
             WHERE (p:Program OR p:Module)
               AND any(lbl IN labels(sec) WHERE lbl IN ['Section', 'Class', 'Function'])
               AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
-              AND ($sys IS NULL OR toUpper(coalesce(p.projectName, p.systemName, p.system, '')) = $sys)
+              AND (
+                $sys IS NULL
+                OR toUpper(coalesce(p.projectName, '')) = $sys
+                OR toUpper(coalesce(p.systemName, '')) = $sys
+                OR toUpper(coalesce(p.system, '')) = $sys
+              )
             OPTIONAL MATCH (sec)-[r2:DEFINES|EXPOSES]->(para)
             WHERE any(lbl IN labels(para) WHERE lbl IN ['Paragraph', 'Function', 'Endpoint'])
             RETURN p, r1, sec, r2, para
@@ -277,7 +294,12 @@ def get_overview_subgraph(
             WHERE (p:Program OR p:Module)
               AND any(lbl IN labels(para) WHERE lbl IN ['Paragraph', 'Function'])
               AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
-              AND ($sys IS NULL OR toUpper(coalesce(p.projectName, p.systemName, p.system, '')) = $sys)
+              AND (
+                $sys IS NULL
+                OR toUpper(coalesce(p.projectName, '')) = $sys
+                OR toUpper(coalesce(p.systemName, '')) = $sys
+                OR toUpper(coalesce(p.system, '')) = $sys
+              )
             OPTIONAL MATCH (para)-[r:PERFORMS|CALLS|DYNAMIC_CALLS|READS|WRITES|APPLIES|EXPOSES]->(t)
             RETURN para, r, t
             ORDER BY coalesce(para.programId, ''), para.name
@@ -291,7 +313,13 @@ def get_overview_subgraph(
             MATCH (p)-[rdef:DEFINES|HAS_COLUMN]->(v)
             WHERE (v:Variable OR v:Column)
               AND ($prog IS NULL OR toUpper(coalesce(p.programId, p.name, '')) = $prog)
-              AND ($sys IS NULL OR toUpper(coalesce(p.projectName, p.systemName, v.projectName, p.system, '')) = $sys)
+              AND (
+                $sys IS NULL
+                OR toUpper(coalesce(p.projectName, '')) = $sys
+                OR toUpper(coalesce(p.systemName, '')) = $sys
+                OR toUpper(coalesce(v.projectName, '')) = $sys
+                OR toUpper(coalesce(p.system, '')) = $sys
+              )
             OPTIONAL MATCH (para:Paragraph)-[ru:USES]->(v)
             OPTIONAL MATCH (v)-[rc:CHILD_OF]->(parent:Variable)
             RETURN p, rdef, v, ru, para, rc, parent
@@ -488,7 +516,11 @@ def search_entities(
         """
         MATCH (n)
         WHERE (size($types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $types)
-          AND ($sys IS NULL OR toUpper(coalesce(n.projectName, n.systemName, '')) = $sys)
+          AND (
+            $sys IS NULL
+            OR toUpper(coalesce(n.projectName, '')) = $sys
+            OR toUpper(coalesce(n.systemName, '')) = $sys
+          )
           AND (
             toLower(coalesce(n.name, '')) CONTAINS toLower($q)
             OR toLower(coalesce(n.condition, '')) CONTAINS toLower($q)
@@ -504,6 +536,35 @@ def search_entities(
     return [_serialize_node(r["n"], include_heavy=False) for r in rows]
 
 
+def resolve_entity_lookup_id(db: Neo4jManager, node_id: str) -> str:
+    """Resolve an exact node id or elementId, falling back only to an unambiguous legacy COBOL id."""
+    exact = db.run_read(
+        "MATCH (n) WHERE n.id = $node_id OR elementId(n) = $node_id RETURN coalesce(n.id, elementId(n)) AS id LIMIT 1",
+        {"node_id": node_id},
+    )
+    if exact:
+        return str(exact[0]["id"])
+
+    parts = node_id.split(":")
+    if len(parts) == 2 and parts[0] in ("prog", "file", "copybook"):
+        prefix, name = parts[0], parts[1]
+        default_cand = f"{prefix}:DEFAULT:{name}"
+        candidates = db.run_read(
+            """
+            MATCH (n)
+            WHERE n.id = $default_id
+               OR (n.id STARTS WITH $prefix AND n.id ENDS WITH $suffix AND size(split(n.id, ':')) = 3)
+            RETURN coalesce(n.id, elementId(n)) AS id
+            LIMIT 3
+            """,
+            {"default_id": default_cand, "prefix": f"{prefix}:", "suffix": f":{name}"},
+        )
+        if len(candidates) == 1:
+            return str(candidates[0]["id"])
+
+    raise KeyError(f"Entity '{node_id}' not found in knowledge graph.")
+
+
 def expand_node_neighborhood(
     db: Neo4jManager,
     settings: Settings,
@@ -513,6 +574,7 @@ def expand_node_neighborhood(
 ) -> Dict[str, Any]:
     capped = max(5, min(limit, settings.graph_max_nodes))
     safe_offset = max(0, offset)
+    resolved_id = resolve_entity_lookup_id(db, node_id)
     rows = db.run_read(
         """
         MATCH (n)
@@ -522,7 +584,7 @@ def expand_node_neighborhood(
         RETURN n, r_out, out_n, r_in, in_n
         SKIP $offset LIMIT $limit
         """,
-        {"node_id": node_id, "offset": safe_offset, "limit": capped + 1},
+        {"node_id": resolved_id, "offset": safe_offset, "limit": capped + 1},
     )
     if not rows:
         raise KeyError(f"Entity '{node_id}' not found in knowledge graph.")
@@ -586,9 +648,10 @@ def _read_source_snippet(
 
 
 def get_node_details(db: Neo4jManager, node_id: str) -> Dict[str, Any]:
+    resolved_id = resolve_entity_lookup_id(db, node_id)
     node_rows = db.run_read(
         "MATCH (n) WHERE n.id = $node_id OR elementId(n) = $node_id RETURN n",
-        {"node_id": node_id},
+        {"node_id": resolved_id},
     )
     if not node_rows:
         raise KeyError(f"Entity '{node_id}' not found in knowledge graph.")
@@ -603,7 +666,7 @@ def get_node_details(db: Neo4jManager, node_id: str) -> Dict[str, Any]:
         RETURN type(r) AS relType, properties(r) AS relProps, t
         LIMIT 80
         """,
-        {"node_id": node_id},
+        {"node_id": resolved_id},
     )
     incoming_rows = db.run_read(
         """
@@ -612,7 +675,7 @@ def get_node_details(db: Neo4jManager, node_id: str) -> Dict[str, Any]:
         RETURN type(r) AS relType, properties(r) AS relProps, s
         LIMIT 80
         """,
-        {"node_id": node_id},
+        {"node_id": resolved_id},
     )
 
     outgoing = [

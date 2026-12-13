@@ -31,19 +31,24 @@ def test_search_expand_and_node_details_with_source_snippet():
     sr = client.get("/api/graph/search?q=RATECALC&node_types=Program")
     assert sr.status_code == 200
     results = sr.json()["results"]
-    assert any(n["id"] == "prog:RATECALC" for n in results)
+    assert any(n["id"] == "prog:DEFAULT:RATECALC" for n in results)
 
-    exp = client.get("/api/graph/expand/prog:RATECALC?limit=30")
+    exp = client.get("/api/graph/expand/prog:DEFAULT:RATECALC?limit=30")
     assert exp.status_code == 200
     ebody = exp.json()
-    assert any(n["id"] == "prog:RATECALC" for n in ebody["nodes"])
+    assert any(n["id"] == "prog:DEFAULT:RATECALC" for n in ebody["nodes"])
     assert len(ebody["edges"]) > 0
 
-    det = client.get("/api/graph/node/prog:RATECALC")
+    det = client.get("/api/graph/node/prog:DEFAULT:RATECALC")
     assert det.status_code == 200
     dbody = det.json()
     assert dbody["node"]["properties"]["sourceFile"] == "RATECALC.cbl"
     assert len(dbody["outgoing"]) > 0
+
+    # Backward-compatible lookup by legacy un-scoped ID works when unambiguous
+    det_legacy = client.get("/api/graph/node/prog:RATECALC")
+    assert det_legacy.status_code == 200
+    assert det_legacy.json()["node"]["id"] == "prog:DEFAULT:RATECALC"
 
     # Check a BusinessRule node carries source snippet lines
     rule_search = client.get("/api/graph/search?q=SCORE&node_types=BusinessRule").json()["results"]

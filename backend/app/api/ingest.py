@@ -14,7 +14,7 @@ from app.config import Settings, get_settings
 from app.db.neo4j_client import Neo4jManager
 from app.db.schema import ensure_schema
 from app.ingestion.code_parser import CODE_PARSER_EXTENSIONS, MANIFEST_NAMES
-from app.ingestion.graph_ingestor import ingest_directory
+from app.ingestion.graph_ingestor import delete_project_graph, ingest_directory, migrate_legacy_cobol_nodes
 from app.ingestion.mariadb_ingestor import MariaDBIngestionError, ingest_mariadb_schema
 from app.ingestion.parser_service import ALLOWED_UPLOAD_EXTENSIONS
 from app.ingestion.project_ingestor import (
@@ -57,6 +57,7 @@ def ingest_bundled_samples(
     db: Neo4jManager = Depends(get_db_manager),
 ):
     samples_dir = Path(__file__).resolve().parent.parent.parent.parent / "samples"
+    migrate_legacy_cobol_nodes(db, target_project="DEFAULT")
     if include_schemas:
         return discover_and_ingest_project(
             db=db,
@@ -66,7 +67,13 @@ def ingest_bundled_samples(
             explicit_system=system_name,
             exclude_edge_cases=True,
         )
-    return ingest_directory(db, samples_dir, settings=settings, explicit_system=system_name)
+    return ingest_directory(
+        db,
+        samples_dir,
+        settings=settings,
+        explicit_system=system_name,
+        project_name=(system_name.strip().upper() if system_name and system_name.strip() else "DEFAULT"),
+    )
 
 
 @router.post("/files", dependencies=[Depends(verify_ingest_key)])
@@ -242,29 +249,12 @@ def ingest_github_project(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-class MariaDBIngestRequest(BaseModel):
-    host: str = Field(default="127.0.0.1", min_length=1, max_length=120)
-    port: int = Field(default=3306, ge=1, le=65535)
-    user: str = Field(..., min_length=1, max_length=120)
-    password: str = Field(default="", max_length=256)
-    database: str = Field(..., min_length=1, max_length=120)
-    system_name: Optional[str] = Field(default=None, max_length=80)
-
-
-@router.post("/mariadb", dependencies=[Depends(verify_ingest_key)])
-def ingest_mariadb_database(
-    payload: MariaDBIngestRequest,
+@router.delete("/project/{project_name}", dependencies=[Depends(verify_ingest_key)])
+def delete_project_entities(
+    project_name: str,
     db: Neo4jManager = Depends(get_db_manager),
 ):
     try:
-        return ingest_mariadb_schema(
-            db=db,
-            host=payload.host,
-            port=payload.port,
-            user=payload.user,
-            password=payload.password,
-            database=payload.database,
-            system_name=payload.system_name,
-        )
-    except MariaDBIngestionError as exc:
+        return delete_project_graph(db, project_name)
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

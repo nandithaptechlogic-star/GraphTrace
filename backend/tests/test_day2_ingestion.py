@@ -74,10 +74,10 @@ def test_verified_cross_program_relationships_and_provenance():
     assert calls[0]["para"] == "0310-PREPARE-REQUEST"
     assert calls[0]["line"] is not None
 
-    # Shared physical file LOANLEDG.DAT bridges ACCTMGR (WRITES) and RPTGEN (READS)
+    # Shared physical file LOANLEDG.DAT bridges ACCTMGR (WRITES) and RPTGEN (READS) inside DEFAULT project
     shared = db_manager.run_read(
         """
-        MATCH (w:Program)-[:WRITES]->(f:File {id: 'file:LOANLEDG.DAT'})<-[:READS]-(r:Program)
+        MATCH (w:Program)-[:WRITES]->(f:File {id: 'file:DEFAULT:LOANLEDG.DAT'})<-[:READS]-(r:Program)
         RETURN w.programId AS writer, r.programId AS reader
         """
     )
@@ -230,6 +230,5 @@ def test_cobol_semantic_provenance_conditions_dynamic_call_and_perform_thru(tmp_
 
     # Clean up SEMPROG test data from live Neo4j
     with db_manager.write_session() as s:
-        s.run("MATCH (n {programId: 'SEMPROG'}) DETACH DELETE n")
-        s.run("MATCH (s:System {id: 'sys:TEST-SEM'}) DETACH DELETE s")
-        s.run("MATCH (p:Program {id: 'prog:REALPGM'}) DETACH DELETE p")
+        s.run("MATCH (n {projectName: 'TEST-SEM'}) DETACH DELETE n")
+        s.run("MATCH (p:Program {id: 'prog:TEST-SEM:REALPGM'}) DETACH DELETE p")

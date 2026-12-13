@@ -166,7 +166,11 @@ def _resolve_entities(
             """
             MATCH (n)
             WHERE ($types IS NULL OR size($types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $types)
-              AND ($proj IS NULL OR toUpper(coalesce(n.projectName, n.systemName, '')) = $proj)
+              AND (
+                $proj IS NULL
+                OR toUpper(coalesce(n.projectName, '')) = $proj
+                OR toUpper(coalesce(n.systemName, '')) = $proj
+              )
               AND (
                 toUpper(coalesce(n.name, '')) = $tok
                 OR toUpper(coalesce(n.qualifiedName, '')) = $tok
@@ -263,13 +267,20 @@ def _execute_approved_template(
         rows = db.run_read(
             """
             MATCH (p:Program)-[r:INCLUDES]->(c:Copybook)
-            WHERE (size($cbIds) > 0 AND c.id IN $cbIds)
-               OR (size($progIds) > 0 AND p.id IN $progIds)
-               OR (size($cbIds) = 0 AND size($progIds) = 0)
+            WHERE (
+                $proj IS NULL
+                OR toUpper(coalesce(p.projectName, '')) = $proj
+                OR toUpper(coalesce(p.systemName, '')) = $proj
+              )
+              AND (
+                (size($cbIds) > 0 AND c.id IN $cbIds)
+                OR (size($progIds) > 0 AND p.id IN $progIds)
+                OR (size($cbIds) = 0 AND size($progIds) = 0)
+              )
             RETURN p, r, c
             LIMIT 60
             """,
-            {"cbIds": cb_ids[:5], "progIds": prog_ids[:5]},
+            {"cbIds": cb_ids[:5], "progIds": prog_ids[:5], "proj": project},
         )
         ev = [
             {
@@ -391,7 +402,13 @@ def _execute_approved_template(
             """
             MATCH (s:System)-[r1:CONTAINS_PROGRAM|CONTAINS]->(p)
             WHERE (p:Program OR p:Module OR p:Table OR p:View OR p:StoredProcedure OR p:Trigger)
-              AND ($proj IS NULL OR toUpper(coalesce(s.projectName, s.name, '')) = $proj OR toUpper(coalesce(p.projectName, p.systemName, '')) = $proj)
+              AND (
+                $proj IS NULL
+                OR toUpper(coalesce(s.projectName, '')) = $proj
+                OR toUpper(coalesce(s.name, '')) = $proj
+                OR toUpper(coalesce(p.projectName, '')) = $proj
+                OR toUpper(coalesce(p.systemName, '')) = $proj
+              )
             OPTIONAL MATCH (p)-[r2:CALLS|DYNAMIC_CALLS|READS|WRITES|REFERENCES|INCLUDES|IMPORTS|TESTS|HAS_TRIGGER]->(t)
             RETURN s, r1, p, r2, t
             LIMIT 80
@@ -615,7 +632,12 @@ def _execute_approved_template(
         rows = db.run_read(
             """
             MATCH (p:Program)-[:APPLIES]->(br)
-            WHERE br:BusinessRule OR br:Rule
+            WHERE (br:BusinessRule OR br:Rule)
+              AND (
+                $proj IS NULL
+                OR toUpper(coalesce(p.projectName, '')) = $proj
+                OR toUpper(coalesce(p.systemName, '')) = $proj
+              )
             OPTIONAL MATCH (para:Paragraph)-[:APPLIES]->(br)
             OPTIONAL MATCH (para)-[:USES]->(v:Variable)
             WITH p, br, collect(DISTINCT toUpper(coalesce(v.name, ''))) AS usedVars
@@ -631,7 +653,7 @@ def _execute_approved_template(
             RETURN DISTINCT p, br
             LIMIT 50
             """,
-            {"progs": prog_names, "rids": rule_ids, "tokens": expanded_tokens},
+            {"progs": prog_names, "rids": rule_ids, "tokens": expanded_tokens, "proj": project},
         )
         ev = [
             {

@@ -9,30 +9,30 @@ client = TestClient(app)
 
 
 def test_upstream_and_downstream_impact_for_ratecalc():
-    resp = client.get("/api/impact/prog:RATECALC?direction=both&max_depth=4")
+    resp = client.get("/api/impact/prog:DEFAULT:RATECALC?direction=both&max_depth=4")
     assert resp.status_code == 200
     data = resp.json()
 
-    assert data["target"]["id"] == "prog:RATECALC"
+    assert data["target"]["id"] == "prog:DEFAULT:RATECALC"
     assert "does not prove a runtime failure" in data["disclaimer"]
 
     up_map = {item["node"]["id"]: item for item in data["upstream"]}
     down_map = {item["node"]["id"]: item for item in data["downstream"]}
 
     # ACCTMGR directly calls RATECALC (distance 1); BATCHSET calls ACCTMGR (distance 2 indirect)
-    assert up_map["prog:ACCTMGR"]["impactKind"] == "direct"
-    assert up_map["prog:ACCTMGR"]["distance"] == 1
-    assert up_map["prog:BATCHSET"]["impactKind"] == "indirect"
-    assert up_map["prog:BATCHSET"]["distance"] >= 2
+    assert up_map["prog:DEFAULT:ACCTMGR"]["impactKind"] == "direct"
+    assert up_map["prog:DEFAULT:ACCTMGR"]["distance"] == 1
+    assert up_map["prog:DEFAULT:BATCHSET"]["impactKind"] == "indirect"
+    assert up_map["prog:DEFAULT:BATCHSET"]["distance"] >= 2
 
     # RATECALC directly calls AUDITLOG and applies business rules
-    assert down_map["prog:AUDITLOG"]["impactKind"] == "direct"
+    assert down_map["prog:DEFAULT:AUDITLOG"]["impactKind"] == "direct"
     assert any(item["node"]["nodeType"] == "BusinessRule" for item in data["downstream"])
 
 
 def test_multiple_paths_and_deduplication_to_auditlog():
     # BATCHSET reaches AUDITLOG via ACCTMGR, RPTGEN, and ACCTMGR->RATECALC
-    resp = client.get("/api/impact/prog:AUDITLOG?direction=upstream&max_depth=5")
+    resp = client.get("/api/impact/prog:DEFAULT:AUDITLOG?direction=upstream&max_depth=5")
     assert resp.status_code == 200
     data = resp.json()
 
@@ -40,7 +40,7 @@ def test_multiple_paths_and_deduplication_to_auditlog():
     # Deduplicated impacted nodes
     assert len(up_ids) == len(set(up_ids))
 
-    batchset_item = next(item for item in data["upstream"] if item["node"]["id"] == "prog:BATCHSET")
+    batchset_item = next(item for item in data["upstream"] if item["node"]["id"] == "prog:DEFAULT:BATCHSET")
     assert batchset_item["impactKind"] == "indirect"
     assert len(batchset_item["paths"]) >= 2
     assert all(len(p["evidence"]) >= 2 for p in batchset_item["paths"])
