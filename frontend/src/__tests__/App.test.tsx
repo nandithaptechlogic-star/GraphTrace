@@ -628,4 +628,30 @@ describe('CogniVex App UI & State Regression Suite', () => {
     expect(screen.getByRole('button', { name: /Ingest Project/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Admin$/i })).not.toBeInTheDocument();
   });
+
+  it('adapts abstraction labels & dynamic AI prompts for polyglot datasets and handles unsupported voice input', async () => {
+    vi.spyOn(api, 'stats').mockResolvedValue({
+      totalNodes: 42,
+      totalEdges: 55,
+      isEmpty: false,
+      nodesByType: { Module: 5, Class: 3, Function: 12, Table: 2, Column: 8 },
+      edgesByType: { IMPORTS: 6, DEFINES: 14 },
+    });
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    expect(screen.getByText('3. Program / Module')).toBeInTheDocument();
+    expect(screen.getByText('4. Section / Class')).toBeInTheDocument();
+    expect(screen.getByText('6. Variable / Column')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Start voice input/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Voice input is not supported in this browser/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /AI Insights/i }));
+    expect(screen.getByRole('button', { name: /Which tables or views exist/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Which modules or endpoints exist/i })).toBeInTheDocument();
+  });
 });

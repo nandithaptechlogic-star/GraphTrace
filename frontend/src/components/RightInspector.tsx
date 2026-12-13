@@ -1,5 +1,6 @@
-import { Activity, Bot, FileCode2, GitFork, Info, Sparkles } from 'lucide-react';
-import type { AIQueryResponse, ImpactResponse, NodeDetails } from '../types/graph';
+import { useMemo } from 'react';
+import { Activity, Bot, FileCode2, GitFork, Info, Mic, MicOff, Sparkles } from 'lucide-react';
+import type { AIQueryResponse, GraphStats, ImpactResponse, NodeDetails } from '../types/graph';
 
 export type InspectorTab = 'inspect' | 'impact' | 'ai';
 
@@ -22,6 +23,11 @@ interface RightInspectorProps {
   onAskAi: () => void;
   aiResponse: AIQueryResponse | null;
   aiLoading: boolean;
+  stats?: GraphStats | null;
+  availablePrograms?: string[];
+  systemFilter?: string;
+  voiceListening?: boolean;
+  onToggleVoice?: () => void;
 }
 
 export function RightInspector({
@@ -43,9 +49,50 @@ export function RightInspector({
   onAskAi,
   aiResponse,
   aiLoading,
+  stats = null,
+  availablePrograms = [],
+  systemFilter = '',
+  voiceListening = false,
+  onToggleVoice,
 }: RightInspectorProps) {
   const node = details?.node;
   const props = node?.properties ?? {};
+
+  const dynamicPrompts = useMemo(() => {
+    const prompts: string[] = [];
+    const counts = stats?.nodesByType ?? {};
+    const primaryProg = availablePrograms[0];
+    const secondaryProg = availablePrograms[1] ?? primaryProg;
+    const scopeName = systemFilter || 'the active project';
+
+    if (node && node.label) {
+      prompts.push(`What is affected if ${node.label} changes?`);
+    }
+    if ((counts.Program ?? 0) > 0 && primaryProg) {
+      prompts.push(`Which programs depend on ${primaryProg}?`);
+      if ((counts.BusinessRule ?? 0) > 0 && secondaryProg) {
+        prompts.push(`Which business rules apply in ${secondaryProg}?`);
+      }
+    }
+    if ((counts.Table ?? 0) > 0 || (counts.View ?? 0) > 0) {
+      prompts.push(`Which tables or views exist in ${scopeName}?`);
+    }
+    if ((counts.Module ?? 0) > 0 || (counts.Endpoint ?? 0) > 0) {
+      prompts.push(`Which modules or endpoints exist in ${scopeName}?`);
+    }
+    if ((counts.File ?? 0) > 0 && prompts.length < 4) {
+      prompts.push(`What systems and files exist in ${scopeName}?`);
+    }
+    if (prompts.length === 0) {
+      prompts.push(
+        'What systems exist in the knowledge graph?',
+        'Which programs depend on AUDITLOG?',
+        'Which business rules apply in RATECALC?',
+        'What tables are in the database schema?',
+      );
+    }
+    return Array.from(new Set(prompts)).slice(0, 4);
+  }, [availablePrograms, node, stats, systemFilter]);
 
   return (
     <aside className="inspector-rail">
@@ -331,21 +378,29 @@ export function RightInspector({
               >
                 <textarea
                   rows={3}
-                  placeholder="Ask e.g.: Which programs depend on AUDITLOG? or Where is CUST-CREDIT-SCORE used?"
+                  placeholder={`Ask in plain English (${dynamicPrompts[0]})`}
                   value={aiQuestion}
                   onChange={(e) => onAiQuestionChange(e.target.value)}
                 />
-                <button type="submit" className="btn-primary-sm" disabled={aiLoading || !aiQuestion.trim()}>
-                  {aiLoading ? 'Querying Graph & AI...' : 'Ask CogniVex AI'}
-                </button>
+                <div className="action-row" style={{ justifyContent: 'space-between' }}>
+                  <button type="submit" className="btn-primary-sm" style={{ flex: 1 }} disabled={aiLoading || !aiQuestion.trim()}>
+                    {aiLoading ? 'Querying Graph & AI...' : 'Ask CogniVex AI'}
+                  </button>
+                  {onToggleVoice && (
+                    <button
+                      type="button"
+                      className={`btn-voice-sm ${voiceListening ? 'listening' : ''}`}
+                      aria-label={voiceListening ? 'Stop voice input' : 'Start voice input'}
+                      title={voiceListening ? 'Stop listening' : 'Speak natural-language question'}
+                      onClick={onToggleVoice}
+                    >
+                      {voiceListening ? <MicOff size={14} /> : <Mic size={14} />}
+                    </button>
+                  )}
+                </div>
               </form>
               <div className="prompt-chips">
-                {[
-                  'Which programs depend on AUDITLOG?',
-                  'Which business rules apply in RATECALC?',
-                  'What is affected if ACCT-BALANCE changes?',
-                  'Which programs read or write LOANLEDG.DAT?',
-                ].map((sample) => (
+                {dynamicPrompts.map((sample) => (
                   <button
                     key={sample}
                     type="button"

@@ -955,6 +955,52 @@ def _deterministic_explanation(intent: str, evidence_rows: List[Dict[str, Any]],
     return f"Program {prog} structural summary from Neo4j:\n- " + ("\n- ".join(rels[:18]) if rels else "No outgoing structural edges found.")
 
 
+ALLOWED_PLANNED_INTENTS = {
+    "landscape_overview",
+    "program_dependencies",
+    "program_combined",
+    "business_rules",
+    "file_dependencies",
+    "variable_usage",
+    "multi_hop_impact",
+    "copybook_usage",
+    "database_schema",
+    "api_endpoints",
+    "program_summary",
+    "unsupported",
+}
+
+
+async def _hybrid_plan_intent(
+    ai: AIProvider,
+    question: str,
+    fallback_intent: str,
+    tokens: List[str],
+) -> Tuple[str, List[str]]:
+    """Optionally refine ambiguous/tokenless queries using LLM JSON intent routing within an allowlist."""
+    if ai.name == "none" or fallback_intent != "program_summary" or tokens:
+        return fallback_intent, tokens
+    planner_sys = (
+        "You are a strict query-intent router for CogniVex. "
+        "Return JSON: {\"intent\": <one of allowed intents>, \"entities\": [<uppercase entity names>]}. "
+        f"Allowed intents: {sorted(ALLOWED_PLANNED_INTENTS)}. Never output Cypher."
+    )
+    try:
+        plan = await ai.generate_json(planner_sys, f"QUESTION: {question}")
+        cand_intent = str(plan.get("intent") or "").strip()
+        if cand_intent in ALLOWED_PLANNED_INTENTS:
+            raw_ents = plan.get("entities") or []
+            cand_tokens = [
+                str(e).strip().upper()
+                for e in raw_ents
+                if isinstance(e, str) and 2 <= len(e.strip()) <= 64
+            ]
+            return cand_intent, cand_tokens[:5]
+    except AIProviderError:
+        pass
+    return fallback_intent, tokens
+
+
 async def run_nl_query(
     question: str,
     db: Neo4jManager,
@@ -981,6 +1027,7 @@ async def run_nl_query(
 
     ai = provider or build_ai_provider(settings)
     intent, tokens = _detect_intent_and_tokens(cleaned)
+    intent, tokens = await _hybrid_plan_intent(ai, cleaned, intent, tokens)
 
     if intent == "unsupported":
         return {
@@ -1112,8 +1159,10 @@ async def run_nl_query(
         )
         compact_ev = [
             {k: v for k, v in row.items() if v is not None}
-            for row in evidence_rows[:10]
+            for row in evidence_rows[:25]
         ]
+        if len(evidence_rows) > 25:
+            warning = f"Evidence summary passed top 25 of {len(evidence_rows)} retrieved Neo4j rows to the AI synthesizer."
         user_prompt = (
             f"QUESTION: {cleaned}\n"
             f"APPROVED_TEMPLATE: {template_name}\n"

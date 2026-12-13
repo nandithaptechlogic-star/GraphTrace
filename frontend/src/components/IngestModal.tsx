@@ -356,12 +356,14 @@ export function IngestModal({ open, onClose, onIngestComplete }: IngestModalProp
 
         {tab === 'files' && (
           <form onSubmit={handleFilesUpload} className="ingest-section">
-            <h3>Upload COBOL &amp; SQL DDL Files</h3>
-            <p className="muted-text">Accepts `.cbl`, `.cob`, `.cpy` copybooks, and `.sql` / `.ddl` schema files.</p>
+            <h3>Upload Source &amp; Schema Files</h3>
+            <p className="muted-text">
+              Accepts COBOL (<code>.cbl</code>, <code>.cob</code>, <code>.cpy</code>), SQL (<code>.sql</code>, <code>.ddl</code>), Python (<code>.py</code>), JS/TS/HTML (<code>.js</code>, <code>.jsx</code>, <code>.ts</code>, <code>.tsx</code>, <code>.html</code>), Rust (<code>.rs</code>), and manifests (<code>Cargo.toml</code>, <code>package.json</code>). Other extensions are flagged as unsupported.
+            </p>
             <input
               type="file"
               multiple
-              accept=".cbl,.cob,.cpy,.sql,.ddl"
+              accept=".cbl,.cob,.cpy,.sql,.ddl,.py,.js,.jsx,.ts,.tsx,.html,.htm,.rs,.toml,.json"
               onChange={(e) => setFiles(e.target.files)}
             />
             {files && files.length > 0 && (

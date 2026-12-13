@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Database, Lock, Moon, Shield, Sparkles, Sun, UploadCloud, Users } from 'lucide-react';
+import { Database, Lock, Mic, MicOff, Moon, Shield, Sparkles, Sun, UploadCloud, Users } from 'lucide-react';
 import { api, getAuthToken, registerUnauthorizedHandler, setAuthToken } from './api/client';
 import { AdminModal } from './components/AdminModal';
 import { AuthModal } from './components/AuthModal';
@@ -8,6 +8,7 @@ import { IngestModal } from './components/IngestModal';
 import { Neo4jStatusModal } from './components/Neo4jStatusModal';
 import { RightInspector, type InspectorTab } from './components/RightInspector';
 import { SidebarControls } from './components/SidebarControls';
+import { useVoiceInput } from './hooks/useVoiceInput';
 import type {
   AIQueryResponse,
   AbstractionLevel,
@@ -138,6 +139,15 @@ export default function App() {
   const [aiQuestion, setAiQuestion] = useState('');
   const [aiResponse, setAiResponse] = useState<AIQueryResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
+
+  const handleVoiceTranscript = useCallback((text: string) => {
+    setAiQuestion(text);
+  }, []);
+  const {
+    listening: voiceListening,
+    voiceError,
+    toggle: toggleVoiceInput,
+  } = useVoiceInput(handleVoiceTranscript);
 
   const [expandState, setExpandState] = useState<{
     nodeId: string;
@@ -652,11 +662,21 @@ export default function App() {
         >
           <input
             type="text"
-            placeholder="Ask in plain English: Which programs depend on AUDITLOG?"
+            placeholder="Ask in plain English (e.g. Which programs depend on AUDITLOG?)"
             value={aiQuestion}
             onChange={(e) => setAiQuestion(e.target.value)}
             disabled={!currentUser}
           />
+          <button
+            type="button"
+            className={`btn-voice-sm ${voiceListening ? 'listening' : ''}`}
+            aria-label={voiceListening ? 'Stop voice input' : 'Start voice input'}
+            title={voiceListening ? 'Stop listening' : 'Speak natural-language query'}
+            disabled={!currentUser}
+            onClick={toggleVoiceInput}
+          >
+            {voiceListening ? <MicOff size={14} /> : <Mic size={14} />}
+          </button>
           <button type="submit" className="btn-primary-sm" disabled={!currentUser || aiLoading || !aiQuestion.trim()}>
             <Sparkles size={14} /> {aiLoading ? 'Asking...' : 'Ask AI'}
           </button>
@@ -712,6 +732,7 @@ export default function App() {
       </header>
 
       {graphError && <div className="error-box" style={{ borderRadius: 0 }}>{graphError}</div>}
+      {voiceError && <div className="warn-box" style={{ borderRadius: 0 }}>{voiceError}</div>}
 
       <div className="workspace-grid">
         <SidebarControls
@@ -908,6 +929,11 @@ export default function App() {
           onAskAi={() => void handleAskAi()}
           aiResponse={aiResponse}
           aiLoading={aiLoading}
+          stats={stats}
+          availablePrograms={availablePrograms}
+          systemFilter={systemFilter}
+          voiceListening={voiceListening}
+          onToggleVoice={toggleVoiceInput}
         />
       </div>
 

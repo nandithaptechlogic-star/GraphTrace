@@ -23,14 +23,35 @@ interface SidebarControlsProps {
   stats: GraphStats | null;
 }
 
-const LEVELS: Array<{ id: AbstractionLevel; label: string; hint: string }> = [
-  { id: 'enterprise', label: '1. Enterprise', hint: 'Top-level domains & systems' },
-  { id: 'system', label: '2. System', hint: 'Applications, programs & shared files' },
-  { id: 'program', label: '3. Program', hint: 'Calls, data stores & business rules' },
-  { id: 'section', label: '4. Section', hint: 'COBOL PROCEDURE DIVISION sections' },
-  { id: 'paragraph', label: '5. Paragraph', hint: 'Execution paragraphs, performs & I/O' },
-  { id: 'variable', label: '6. Variable', hint: 'Copybook & working-storage data items' },
-];
+function buildLevels(stats: GraphStats | null): Array<{ id: AbstractionLevel; label: string; hint: string }> {
+  const counts = stats?.nodesByType ?? {};
+  const hasPoly = (counts.Module ?? 0) > 0 || (counts.Class ?? 0) > 0 || (counts.Function ?? 0) > 0;
+  const hasSqlCols = (counts.Column ?? 0) > 0;
+  return [
+    { id: 'enterprise', label: '1. Enterprise', hint: 'Top-level domains & systems' },
+    { id: 'system', label: '2. System', hint: 'Applications, systems & shared stores' },
+    {
+      id: 'program',
+      label: hasPoly ? '3. Program / Module' : '3. Program',
+      hint: hasPoly ? 'Programs, modules, tables & rules' : 'Calls, data stores & business rules',
+    },
+    {
+      id: 'section',
+      label: hasPoly ? '4. Section / Class' : '4. Section',
+      hint: hasPoly ? 'COBOL sections, classes & methods' : 'COBOL PROCEDURE DIVISION sections',
+    },
+    {
+      id: 'paragraph',
+      label: hasPoly ? '5. Paragraph / Function' : '5. Paragraph',
+      hint: hasPoly ? 'Paragraphs, functions, calls & I/O' : 'Execution paragraphs, performs & I/O',
+    },
+    {
+      id: 'variable',
+      label: hasSqlCols ? '6. Variable / Column' : '6. Variable',
+      hint: hasSqlCols ? 'Copybooks, variables & table columns' : 'Copybook & working-storage data items',
+    },
+  ];
+}
 
 const BASE_NODE_TYPES = ['System', 'Program', 'Section', 'Paragraph', 'File', 'Table', 'BusinessRule', 'Variable'];
 const BASE_REL_TYPES = ['CALLS', 'PERFORMS', 'READS', 'WRITES', 'APPLIES', 'USES', 'DEFINES', 'CHILD_OF', 'REFERENCES'];
@@ -63,7 +84,7 @@ export function SidebarControls({
           <Layers size={15} /> Progressive Abstraction
         </div>
         <div className="level-list">
-          {LEVELS.map((l) => (
+          {buildLevels(stats).map((l) => (
             <button
               key={l.id}
               type="button"

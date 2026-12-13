@@ -1071,6 +1071,30 @@ button:disabled {
   gap: 6px;
 }
 
+.btn-voice-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.btn-voice-sm:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.btn-voice-sm.listening {
+  background: var(--accent);
+  border-color: var(--accent-dark);
+  color: #ffffff;
+}
+
 @media (max-width: 1120px) {
   .workspace-grid {
     grid-template-columns: 240px 1fr 315px;
