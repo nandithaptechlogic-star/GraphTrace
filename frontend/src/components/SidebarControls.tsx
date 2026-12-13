@@ -1,5 +1,6 @@
 import { Filter, Layers, Search } from 'lucide-react';
 import type { AbstractionLevel, GraphNode, GraphStats } from '../types/graph';
+import { DARK_PALETTE, LIGHT_PALETTE, type ThemeMode } from '../utils/exportSvg';
 
 interface SidebarControlsProps {
   level: AbstractionLevel;
@@ -21,6 +22,7 @@ interface SidebarControlsProps {
   activeRelTypes: Set<string>;
   onToggleRelType: (type: string) => void;
   stats: GraphStats | null;
+  theme?: ThemeMode;
 }
 
 function buildLevels(stats: GraphStats | null): Array<{ id: AbstractionLevel; label: string; hint: string }> {
@@ -76,7 +78,9 @@ export function SidebarControls({
   activeRelTypes,
   onToggleRelType,
   stats,
+  theme = 'light',
 }: SidebarControlsProps) {
+  const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
   return (
     <aside className="sidebar-rail">
       <section className="panel-card">
@@ -186,23 +190,35 @@ export function SidebarControls({
           <Filter size={15} /> Filters {stats ? `(${stats.totalNodes} nodes)` : ''}
         </div>
         <div className="chip-group-label">Entity Types</div>
-        <div className="chip-grid">
+        <div className="entity-filter-grid">
           {Array.from(new Set([...BASE_NODE_TYPES, ...Object.keys(stats?.nodesByType ?? {})]))
             .filter((t) => t !== 'Enterprise' && (BASE_NODE_TYPES.includes(t) || (stats?.nodesByType[t] ?? 0) > 0))
-            .map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={`filter-chip ${activeNodeTypes.has(t) ? 'on' : ''}`}
-                onClick={() => onToggleNodeType(t)}
-              >
-                {t}
-                {stats?.nodesByType[t] ? ` (${stats.nodesByType[t]})` : ''}
-              </button>
-            ))}
+            .map((t) => {
+              const isOn = activeNodeTypes.has(t);
+              const count = stats?.nodesByType[t];
+              const dotColor = palette[t]?.bg ?? '#64748b';
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  className={`entity-filter-row ${isOn ? 'on' : 'off'}`}
+                  onClick={() => onToggleNodeType(t)}
+                  title={`${t}${count ? ` (${count})` : ''}`}
+                >
+                  <span className="entity-filter-dot" style={{ background: dotColor }} />
+                  <span className="truncate">{t}</span>
+                  {count ? (
+                    <>
+                      {' '}
+                      <span className="entity-filter-count">({count})</span>
+                    </>
+                  ) : null}
+                </button>
+              );
+            })}
         </div>
 
-        <div className="chip-group-label" style={{ marginTop: 10 }}>
+        <div className="chip-group-label" style={{ marginTop: 12 }}>
           Relationship Types
         </div>
         <div className="chip-grid">
@@ -212,7 +228,7 @@ export function SidebarControls({
               <button
                 key={r}
                 type="button"
-                className={`filter-chip ${activeRelTypes.has(r) ? 'on' : ''}`}
+                className={`rel-filter-chip ${activeRelTypes.has(r) ? 'on' : ''}`}
                 onClick={() => onToggleRelType(r)}
               >
                 {r}

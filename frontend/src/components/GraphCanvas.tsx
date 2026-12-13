@@ -4,7 +4,19 @@ import cytoscape, { type Core, type ElementDefinition } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 // @ts-expect-error cytoscape-fcose has no bundled TS declarations
 import fcose from 'cytoscape-fcose';
-import { Download, Expand, Map as MapIcon, Maximize2, Minimize2, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  Download,
+  Expand,
+  Map as MapIcon,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
+  RotateCcw,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import type { GraphEdge, GraphNode, GroupClusterItem } from '../types/graph';
 import {
   buildGraphSvgString,
@@ -51,6 +63,8 @@ interface GraphCanvasProps {
   onCollapseExpanded?: () => void;
   onResetView: () => void;
   truncated?: boolean;
+  inspectorOpen?: boolean;
+  onToggleInspector?: () => void;
 }
 
 function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
@@ -77,41 +91,65 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
       selector: 'node',
       style: {
         label: 'data(label)',
-        'font-size': '11px',
-        'font-family': 'Inter, system-ui, sans-serif',
-        'font-weight': 600,
-        'text-valign': 'center',
+        'font-size': '10px',
+        'font-family': "'IBM Plex Sans', system-ui, sans-serif",
+        'font-weight': 500,
+        'text-valign': 'bottom',
         'text-halign': 'center',
-        'text-wrap': 'wrap',
-        'text-max-width': '112px',
-        width: 'label',
-        height: 'label',
-        padding: '10px',
+        'text-margin-y': 5,
+        'text-wrap': 'ellipsis',
+        'text-max-width': '108px',
+        'min-zoomed-font-size': 6,
+        'text-background-color': isDark ? '#0b1019' : '#fafbfd',
+        'text-background-opacity': 0.88,
+        'text-background-padding': '2px',
+        'text-background-shape': 'roundrectangle',
+        width: 24,
+        height: 24,
         'background-color': 'data(bg)',
         'border-color': 'data(border)',
-        'border-width': 2,
-        color: 'data(textColor)',
+        'border-width': 1.5,
+        color: isDark ? '#cbd5e1' : '#1e293b',
         shape: 'data(shape)' as unknown as cytoscape.Css.NodeShape,
         'transition-property': 'border-width, border-color, opacity',
         'transition-duration': 150,
       },
     },
     {
+      selector: 'node[nodeType = "Enterprise"], node[nodeType = "System"], node[nodeType = "Application"], node[nodeType = "Program"], node[nodeType = "Module"]',
+      style: {
+        width: 30,
+        height: 30,
+        'font-weight': 600,
+        'font-size': '10.5px',
+      },
+    },
+    {
+      selector: 'node[nodeType = "Variable"], node[nodeType = "Column"]',
+      style: {
+        width: 18,
+        height: 18,
+        'font-size': '9.5px',
+      },
+    },
+    {
       selector: 'edge',
       style: {
         label: 'data(type)',
-        'font-size': '9px',
+        'font-size': '8.5px',
         'font-weight': 600,
-        color: isDark ? '#cbd5e1' : '#475569',
-        'text-background-color': isDark ? '#0d1320' : '#f8f9fc',
-        'text-background-opacity': 0.92,
+        'min-zoomed-font-size': 11,
+        color: isDark ? '#94a3b8' : '#64748b',
+        'text-background-color': isDark ? '#0b1019' : '#fafbfd',
+        'text-background-opacity': 0.9,
         'text-background-padding': '2px',
-        width: 1.8,
+        width: 1.35,
+        opacity: 0.62,
         'line-color': isDark ? '#475569' : '#94a3b8',
         'target-arrow-color': isDark ? '#64748b' : '#64748b',
         'target-arrow-shape': 'triangle',
         'curve-style': 'bezier',
-        'arrow-scale': 0.9,
+        'arrow-scale': 0.72,
       },
     },
     {
@@ -246,6 +284,8 @@ export function GraphCanvas({
   onCollapseExpanded,
   onResetView,
   truncated,
+  inspectorOpen = true,
+  onToggleInspector,
 }: GraphCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
@@ -519,20 +559,25 @@ export function GraphCanvas({
 
     if (nodes.length > 0) {
       const effectiveLayout =
-        (groupMode !== 'none' || nodes.length > 45) && layoutMode === 'dagre' ? 'concentric' : layoutMode;
+        groupMode !== 'none' && layoutMode === 'dagre'
+          ? 'concentric'
+          : nodes.length > 45 && layoutMode === 'dagre'
+            ? 'fcose'
+            : layoutMode;
       const layoutOptions =
         effectiveLayout === 'dagre'
-          ? { name: 'dagre', rankDir: 'LR', nodeSep: 46, rankSep: 92, animate: false }
+          ? { name: 'dagre', rankDir: 'LR', nodeSep: 52, rankSep: 108, animate: false }
           : effectiveLayout === 'fcose'
             ? {
                 name: 'fcose',
                 quality: 'default',
                 animate: false,
                 randomize: true,
-                nodeRepulsion: 5500,
-                idealEdgeLength: 95,
-                nodeSeparation: 65,
-                padding: 32,
+                nodeRepulsion: 7500,
+                idealEdgeLength: 105,
+                nodeSeparation: 75,
+                gravity: 0.25,
+                padding: 36,
               }
             : effectiveLayout === 'concentric'
               ? { name: 'concentric', minNodeSpacing: 34, animate: false, padding: 28, avoidOverlap: true }
@@ -766,10 +811,18 @@ export function GraphCanvas({
     }
   };
 
-  const activeLegendTypes = ['Enterprise', 'System', 'Program', 'Section', 'Paragraph', 'File', 'Table', 'BusinessRule', 'Variable'];
+  const presentTypes = Array.from(new Set(nodes.map((n) => n.nodeType)));
+  const activeLegendTypes =
+    presentTypes.length > 0
+      ? presentTypes
+      : ['System', 'Program', 'Section', 'Paragraph', 'File', 'Table', 'BusinessRule', 'Variable'];
   const activePalette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
   const effectiveLayoutLabel =
-    (groupMode !== 'none' || nodes.length > 45) && layoutMode === 'dagre' ? 'Auto Concentric' : layoutMode;
+    groupMode !== 'none' && layoutMode === 'dagre'
+      ? 'Auto Concentric'
+      : nodes.length > 45 && layoutMode === 'dagre'
+        ? 'Auto fCoSE'
+        : layoutMode;
 
   return (
     <div className="canvas-shell">
@@ -851,6 +904,17 @@ export function GraphCanvas({
           >
             <MapIcon size={15} />
           </button>
+          {onToggleInspector && (
+            <button
+              type="button"
+              className={`icon-btn ${inspectorOpen ? 'active-chip' : ''}`}
+              title={inspectorOpen ? 'Hide inspector panel' : 'Show inspector panel'}
+              aria-label={inspectorOpen ? 'Hide inspector panel' : 'Show inspector panel'}
+              onClick={onToggleInspector}
+            >
+              {inspectorOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+            </button>
+          )}
           <span className="export-group" title="Export visible graph">
             <Download size={13} className="muted-icon" />
             <button type="button" className="btn-export-sm" disabled={nodes.length === 0} onClick={handleExportJson}>
@@ -870,8 +934,9 @@ export function GraphCanvas({
       </div>
 
       <div className="workspace-kpi-bar">
-        <span>
+        <span className="kpi-left">
           View: <strong>{levelLabel ?? 'Graph'}</strong> ({effectiveLayoutLabel})
+          {truncated ? ' · Bounded subgraph (double-click to expand)' : ''}
         </span>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           <span>
@@ -891,15 +956,9 @@ export function GraphCanvas({
         </div>
       </div>
 
-      {truncated && (
+      {layoutMode === 'dagre' && groupMode !== 'none' && (
         <div className="canvas-banner">
-          Showing bounded subgraph to keep rendering fast. Use filters, search, or double-click a node to expand.
-        </div>
-      )}
-
-      {layoutMode === 'dagre' && (groupMode !== 'none' || nodes.length > 45) && (
-        <div className="canvas-banner">
-          Dagre auto-switched to Concentric layout for {groupMode !== 'none' ? 'compound grouping' : 'large (>45 node) view'}.
+          Dagre auto-switched to Concentric layout for compound grouping.
         </div>
       )}
 

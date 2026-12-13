@@ -77,7 +77,7 @@ export default function App() {
   const [availableSystems, setAvailableSystems] = useState<string[]>([]);
   const [programFilter, setProgramFilter] = useState('');
   const [availablePrograms, setAvailablePrograms] = useState<string[]>([]);
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>('dagre');
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('fcose');
   const [groupMode, setGroupMode] = useState<GroupMode>('none');
   const [serverGroups, setServerGroups] = useState<GroupClusterItem[]>([]);
   const [clusterMapActive, setClusterMapActive] = useState(false);
@@ -129,6 +129,7 @@ export default function App() {
   const [searchStatus, setSearchStatus] = useState<'idle' | 'empty' | 'no_match' | 'results'>('idle');
 
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('inspect');
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [ingestOpen, setIngestOpen] = useState(false);
 
   const [impactDirection, setImpactDirection] = useState<'upstream' | 'downstream' | 'both'>('both');
@@ -534,6 +535,7 @@ export default function App() {
     if (!aiQuestion.trim()) return;
     const reqId = ++aiReqRef.current;
     setAiLoading(true);
+    setInspectorOpen(true);
     setInspectorTab('ai');
     setGraphError(null);
     setImpactData(null);
@@ -742,7 +744,7 @@ export default function App() {
       {graphError && <div className="error-box" style={{ borderRadius: 0 }}>{graphError}</div>}
       {voiceError && <div className="warn-box" style={{ borderRadius: 0 }}>{voiceError}</div>}
 
-      <div className="workspace-grid">
+      <div className={`workspace-grid ${inspectorOpen ? '' : 'inspector-collapsed'}`}>
         <SidebarControls
           level={level}
           onLevelChange={(lvl) => {
@@ -776,6 +778,7 @@ export default function App() {
           activeRelTypes={activeRelTypes}
           onToggleRelType={toggleRelType}
           stats={stats}
+          theme={theme}
         />
 
         <main className="center-stage">
@@ -789,6 +792,8 @@ export default function App() {
             layoutMode={layoutMode}
             groupMode={groupMode}
             theme={theme}
+            inspectorOpen={inspectorOpen}
+            onToggleInspector={() => setInspectorOpen((prev) => !prev)}
             totalDbNodes={stats?.totalNodes}
             levelLabel={level}
             offset={pageOffset}
@@ -824,6 +829,7 @@ export default function App() {
             }}
             onToggleClusterMap={() => void handleToggleClusterMap()}
             onSelectNode={(id) => {
+              setInspectorOpen(true);
               setInspectorTab('inspect');
               void handleSelectNode(id);
             }}
@@ -856,7 +862,7 @@ export default function App() {
               setExpandState(null);
               expandSnapshotsRef.current = [];
               setExpandedNodeIds(new Set());
-              setLayoutMode('dagre');
+              setLayoutMode('fcose');
               setActiveNodeTypes(new Set(DEFAULT_NODE_TYPES));
               setActiveRelTypes(new Set(DEFAULT_REL_TYPES));
               setLevel('system');
@@ -911,38 +917,47 @@ export default function App() {
           )}
         </main>
 
-        <RightInspector
-          activeTab={inspectorTab}
-          onTabChange={setInspectorTab}
-          details={details}
-          detailsLoading={detailsLoading}
-          onNavigateNode={(id) => {
-            setInspectorTab('inspect');
-            if (rawNodes.some((n) => n.id === id)) {
-              void handleSelectNode(id);
-            } else {
-              void handleExpandNode(id);
-            }
-          }}
-          onExpandNode={(id) => void handleExpandNode(id)}
-          impactDirection={impactDirection}
-          impactDepth={impactDepth}
-          onImpactDirectionChange={setImpactDirection}
-          onImpactDepthChange={setImpactDepth}
-          onRunImpact={(id) => void handleRunImpact(id)}
-          impactData={impactData}
-          impactLoading={impactLoading}
-          aiQuestion={aiQuestion}
-          onAiQuestionChange={setAiQuestion}
-          onAskAi={() => void handleAskAi()}
-          aiResponse={aiResponse}
-          aiLoading={aiLoading}
-          stats={stats}
-          availablePrograms={availablePrograms}
-          systemFilter={systemFilter}
-          voiceListening={voiceListening}
-          onToggleVoice={toggleVoiceInput}
-        />
+        {inspectorOpen && (
+          <RightInspector
+            activeTab={inspectorTab}
+            onTabChange={(tab) => {
+              setInspectorOpen(true);
+              setInspectorTab(tab);
+            }}
+            details={details}
+            detailsLoading={detailsLoading}
+            onNavigateNode={(id) => {
+              setInspectorOpen(true);
+              setInspectorTab('inspect');
+              if (rawNodes.some((n) => n.id === id)) {
+                void handleSelectNode(id);
+              } else {
+                void handleExpandNode(id);
+              }
+            }}
+            onExpandNode={(id) => void handleExpandNode(id)}
+            impactDirection={impactDirection}
+            impactDepth={impactDepth}
+            onImpactDirectionChange={setImpactDirection}
+            onImpactDepthChange={setImpactDepth}
+            onRunImpact={(id) => {
+              setInspectorOpen(true);
+              void handleRunImpact(id);
+            }}
+            impactData={impactData}
+            impactLoading={impactLoading}
+            aiQuestion={aiQuestion}
+            onAiQuestionChange={setAiQuestion}
+            onAskAi={() => void handleAskAi()}
+            aiResponse={aiResponse}
+            aiLoading={aiLoading}
+            stats={stats}
+            availablePrograms={availablePrograms}
+            systemFilter={systemFilter}
+            voiceListening={voiceListening}
+            onToggleVoice={toggleVoiceInput}
+          />
+        )}
       </div>
 
       <IngestModal
