@@ -56,6 +56,17 @@ class Settings(BaseSettings):
     auth_bootstrap_operator_password: str = "Operator#Cognivex26"
     auth_bootstrap_admin_password: str = "Admin#Cognivex26"
     auth_demo_viewer_enabled: bool = True
+    auth_admin_signup_code: str = ""
+
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_from_number: str = ""
 
     cobol_parser_jar: str = str(BACKEND_ROOT.parent / "parser" / "target" / "cognivex-cobol-parser.jar")
     cobol_max_file_bytes: int = Field(default=1_048_576, ge=1024, le=10_485_760)

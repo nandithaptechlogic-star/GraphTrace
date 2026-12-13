@@ -695,4 +695,81 @@ describe('CogniVex App UI & State Regression Suite', () => {
     await waitFor(() => expect(api.overview).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: /Ingest Project/i })).not.toBeInTheDocument();
   });
+
+  it('supports dedicated Login & Create Account page with 3 role options, CAPTCHA, terms, password match errors, and verification', async () => {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    vi.spyOn(api, 'getCaptcha').mockResolvedValue({
+      captchaId: 'cap-123456',
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="210" height="64"></svg>',
+      expiresIn: 300,
+    });
+    vi.spyOn(api, 'registrationConfig').mockResolvedValue({
+      smtpConfigured: false,
+      smsConfigured: false,
+      adminInviteConfigured: false,
+      roles: ['viewer', 'operator', 'admin'],
+    });
+    const sendSpy = vi.spyOn(api, 'sendVerification').mockResolvedValue({
+      verificationId: 'ver-123456',
+      expiresIn: 600,
+      email: 'nanditha@gmail.com',
+      phone: '+919876543210',
+      emailDelivery: { status: 'not_configured', detail: 'SMTP_USER not configured' },
+      smsDelivery: { status: 'not_configured', detail: 'TWILIO not configured' },
+      localSandboxCode: '482910',
+    });
+    const regSpy = vi.spyOn(api, 'registerAccount').mockResolvedValue({
+      accessToken: 'new-user-jwt',
+      tokenType: 'bearer',
+      expiresIn: 3600,
+      user: {
+        username: 'nanditha custom',
+        displayName: 'Nanditha Custom',
+        role: 'operator',
+        allowedProjects: ['*'],
+        permissions: ['graph:read', 'ai:query', 'impact:read', 'ingest:write', 'project:delete'],
+        email: 'nanditha@gmail.com',
+        phone: '+919876543210',
+      },
+      welcomeEmail: { status: 'sent', detail: 'Email sent to nanditha@gmail.com via smtp.gmail.com.' },
+    });
+
+    render(<App />);
+    const createBtn = await screen.findByRole('button', { name: /Create account/i });
+    fireEvent.click(createBtn);
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create CogniVex Account' })).toBeInTheDocument());
+    expect(screen.getByRole('radio', { name: /Viewer/i })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Operator/i })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Administrator/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: /Operator/i }));
+    fireEvent.change(screen.getByPlaceholderText(/nanditha\.dev/i), { target: { value: 'Nanditha Custom' } });
+    fireEvent.change(screen.getByPlaceholderText('name@gmail.com'), { target: { value: 'nanditha@gmail.com' } });
+    fireEvent.change(screen.getByPlaceholderText('+91 98765 43210'), { target: { value: '+919876543210' } });
+    fireEvent.change(screen.getByPlaceholderText('At least 8 characters'), { target: { value: 'SecretPass1' } });
+    fireEvent.change(screen.getByPlaceholderText('Re-enter password'), { target: { value: 'Mismatch1' } });
+    fireEvent.change(screen.getByPlaceholderText('Enter the 6 characters shown above'), { target: { value: 'ABC234' } });
+
+    // Submit with mismatched passwords & unchecked Terms
+    fireEvent.click(screen.getByRole('button', { name: /Send Verification Code/i }));
+    expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument();
+    expect(screen.getByText(/must agree to the Terms & Conditions/i)).toBeInTheDocument();
+
+    // Fix password confirmation + accept Terms
+    fireEvent.change(screen.getByPlaceholderText('Re-enter password'), { target: { value: 'SecretPass1' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /Send Verification Code/i }));
+
+    await waitFor(() => expect(sendSpy).toHaveBeenCalled());
+    expect(await screen.findByRole('heading', { name: /Verify Gmail & Phone/i })).toBeInTheDocument();
+    expect(screen.getByText('482910')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Enter 6-digit code'), { target: { value: '482910' } });
+    fireEvent.click(screen.getByRole('button', { name: /Create Account & Send Welcome Email/i }));
+
+    await waitFor(() => expect(regSpy).toHaveBeenCalled());
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+    expect(screen.getByText(/Email sent to nanditha@gmail\.com/i)).toBeInTheDocument();
+  });
 });

@@ -16,6 +16,7 @@ import {
 import { api, getAuthToken, registerUnauthorizedHandler, setAuthToken } from './api/client';
 import { AdminModal } from './components/AdminModal';
 import { AuthModal } from './components/AuthModal';
+import { AuthPage } from './components/AuthPage';
 import { GraphCanvas, type GroupMode, type LayoutMode, type ThemeMode } from './components/GraphCanvas';
 import { IngestModal } from './components/IngestModal';
 import { AboutTeamModal, LandingPage } from './components/LandingPage';
@@ -106,6 +107,24 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
+  const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
+  const [unauthView, setUnauthView] = useState<'landing' | 'login' | 'register'>(() => {
+    const h = window.location.hash.toLowerCase();
+    if (h === '#/login' || h === '#login') return 'login';
+    if (h === '#/signup' || h === '#signup' || h === '#/register') return 'register';
+    return 'landing';
+  });
+
+  useEffect(() => {
+    const syncHash = () => {
+      const h = window.location.hash.toLowerCase();
+      if (h === '#/login' || h === '#login') setUnauthView('login');
+      else if (h === '#/signup' || h === '#signup' || h === '#/register') setUnauthView('register');
+      else if (h === '' || h === '#') setUnauthView('landing');
+    };
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, []);
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const attr = document.documentElement.dataset.theme;
     return attr === 'dark' ? 'dark' : 'light';
@@ -670,18 +689,47 @@ export default function App() {
     );
   }
 
+  const navigateUnauthView = (next: 'landing' | 'login' | 'register') => {
+    setUnauthView(next);
+    try {
+      const targetHash = next === 'landing' ? '#' : next === 'login' ? '#/login' : '#/signup';
+      window.history.replaceState(null, '', targetHash);
+    } catch {
+      // Ignore restricted history APIs
+    }
+  };
+
   if (!currentUser) {
+    const handleSignedIn = (user: AuthUser, welcomeNotice?: string | null) => {
+      setCurrentUser(user);
+      setGraphError(null);
+      setWelcomeBanner(welcomeNotice ?? null);
+      setAuthModalOpen(false);
+      navigateUnauthView('landing');
+    };
+
+    if (unauthView !== 'landing') {
+      return (
+        <AuthPage
+          health={health}
+          theme={theme}
+          initialMode={unauthView}
+          demoViewerEnabled={Boolean(health?.demoViewerEnabled)}
+          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          onBackToOverview={() => navigateUnauthView('landing')}
+          onAuthenticated={handleSignedIn}
+        />
+      );
+    }
+
     return (
       <LandingPage
         health={health}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         demoViewerEnabled={Boolean(health?.demoViewerEnabled)}
-        onAuthenticated={(user) => {
-          setCurrentUser(user);
-          setGraphError(null);
-          setAuthModalOpen(false);
-        }}
+        onAuthenticated={handleSignedIn}
+        onOpenAuthPage={(mode) => navigateUnauthView(mode)}
       />
     );
   }
@@ -794,6 +842,14 @@ export default function App() {
         </div>
       </header>
 
+      {welcomeBanner && (
+        <div className="info-banner" style={{ borderRadius: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <span>{welcomeBanner}</span>
+          <button type="button" className="btn-secondary-sm" onClick={() => setWelcomeBanner(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {graphError && <div className="error-box" style={{ borderRadius: 0 }}>{graphError}</div>}
       {voiceError && <div className="warn-box" style={{ borderRadius: 0 }}>{voiceError}</div>}
 

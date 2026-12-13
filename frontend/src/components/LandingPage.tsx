@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowDownRight, Database, LogIn, Moon, Sun, UserCheck, X } from 'lucide-react';
-import { api } from '../api/client';
+import { ArrowDownRight, Database, Moon, Sun, UserPlus, X } from 'lucide-react';
 import type { AuthUser, HealthResponse } from '../types/graph';
+import { AuthPortal } from './AuthPortal';
 import type { ThemeMode } from './GraphCanvas';
 
 interface LandingPageProps {
@@ -9,7 +9,8 @@ interface LandingPageProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   demoViewerEnabled: boolean;
-  onAuthenticated: (user: AuthUser) => void;
+  onAuthenticated: (user: AuthUser, welcomeNotice?: string | null) => void;
+  onOpenAuthPage?: (mode: 'login' | 'register') => void;
 }
 
 type SpecimenMode = 'calls' | 'io' | 'impact';
@@ -367,12 +368,8 @@ export function LandingPage({
   onToggleTheme,
   demoViewerEnabled,
   onAuthenticated,
+  onOpenAuthPage,
 }: LandingPageProps) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   useEffect(() => {
     const items = Array.from(document.querySelectorAll('.reveal-item'));
     if (items.length === 0) return;
@@ -393,38 +390,6 @@ export function LandingPage({
     items.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
   }, []);
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!username.trim() || !password) {
-      setError('Enter your username and password.');
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.login(username.trim(), password);
-      setPassword('');
-      onAuthenticated(res.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDemoViewer = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.demoLogin();
-      onAuthenticated(res.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo viewer sign-in failed');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
@@ -456,6 +421,11 @@ export function LandingPage({
           <button type="button" className="nav-text-link" onClick={() => scrollToSection('sec-team')}>
             Team
           </button>
+          {onOpenAuthPage && (
+            <button type="button" className="nav-text-link" onClick={() => onOpenAuthPage('login')}>
+              Login / Sign Up
+            </button>
+          )}
           <span className={`status-pill ${health?.neo4j.connected ? 'ok' : 'bad'}`}>
             <Database size={13} />
             {health?.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
@@ -486,10 +456,23 @@ export function LandingPage({
                 blast-radius analysis and plain-English queries.
               </p>
               <div className="hero-actions">
-                <button type="button" className="site-cta-btn" onClick={() => scrollToSection('sec-access')}>
+                <button
+                  type="button"
+                  className="site-cta-btn"
+                  onClick={() => (onOpenAuthPage ? onOpenAuthPage('login') : scrollToSection('sec-access'))}
+                >
                   <span>Sign in to workspace</span>
                   <ArrowDownRight size={16} />
                 </button>
+                {onOpenAuthPage && (
+                  <button
+                    type="button"
+                    className="btn-secondary-sm hero-secondary-btn"
+                    onClick={() => onOpenAuthPage('register')}
+                  >
+                    <UserPlus size={14} /> Create account
+                  </button>
+                )}
               </div>
             </div>
 
@@ -526,49 +509,11 @@ export function LandingPage({
             </div>
 
             <section className="signin-surface reveal-item" role="dialog" aria-labelledby="auth-modal-title">
-              <h2 id="auth-modal-title">Sign In to CogniVex</h2>
-              <p className="signin-sub">Enter your assigned role credentials to launch the explorer.</p>
-
-              <form className="stack-md" onSubmit={handleLogin}>
-                {error && <div className="error-box">{error}</div>}
-
-                <label className="field-label">
-                  <span>Username</span>
-                  <input
-                    type="text"
-                    autoComplete="username"
-                    placeholder="Enter username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                  />
-                </label>
-
-                <label className="field-label">
-                  <span>Password</span>
-                  <input
-                    type="password"
-                    autoComplete="current-password"
-                    placeholder="Enter password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                </label>
-
-                <button type="submit" className="btn-primary-sm landing-submit-btn" disabled={loading}>
-                  <LogIn size={14} /> {loading ? 'Authenticating...' : 'Sign In'}
-                </button>
-
-                {demoViewerEnabled && (
-                  <button
-                    type="button"
-                    className="btn-secondary-sm landing-submit-btn"
-                    disabled={loading}
-                    onClick={() => void handleDemoViewer()}
-                  >
-                    <UserCheck size={14} /> Explore Read-Only (Viewer Demo)
-                  </button>
-                )}
-              </form>
+              <AuthPortal
+                demoViewerEnabled={demoViewerEnabled}
+                onAuthenticated={onAuthenticated}
+                onOpenDedicatedPage={onOpenAuthPage}
+              />
             </section>
           </div>
         </section>

@@ -1,12 +1,22 @@
-"""Authentication endpoints: login, logout, session identity, and password rotation."""
+"""Authentication endpoints: login, self-registration with CAPTCHA & verification, logout, and password rotation."""
 
 from __future__ import annotations
 
+import hmac
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel, Field
 
+from app.auth.notifications import (
+    generate_captcha_text,
+    render_captcha_svg,
+    send_verification_email,
+    send_verification_sms,
+    send_welcome_email,
+    smtp_is_configured,
+    twilio_is_configured,
+)
 from app.auth.service import AuthStore, AuthenticatedUser, get_auth_store, get_current_user
 from app.config import Settings, get_settings
 
@@ -14,7 +24,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(..., min_length=1, max_length=60)
+    username: str = Field(..., min_length=1, max_length=120)
     password: str = Field(..., min_length=1, max_length=256)
 
 
@@ -23,11 +33,212 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=256)
 
 
+class SendVerificationRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=60)
+    email: str = Field(..., min_length=5, max_length=120)
+    phone: str = Field(..., min_length=7, max_length=24)
+    role: str = Field(default="viewer", min_length=4, max_length=20)
+    password: str = Field(..., min_length=8, max_length=256)
+    confirm_password: str = Field(..., min_length=8, max_length=256)
+    captcha_id: str = Field(..., min_length=8, max_length=64)
+    captcha_answer: str = Field(..., min_length=1, max_length=16)
+    accepted_terms: bool = False
+    admin_invite_code: str = Field(default="", max_length=128)
+
+
+class RegisterRequest(BaseModel):
+    verification_id: str = Field(..., min_length=8, max_length=64)
+    verification_code: str = Field(..., min_length=6, max_length=12)
+    username: str = Field(..., min_length=3, max_length=60)
+    display_name: Optional[str] = Field(default=None, max_length=80)
+    email: str = Field(..., min_length=5, max_length=120)
+    phone: str = Field(..., min_length=7, max_length=24)
+    role: str = Field(default="viewer", min_length=4, max_length=20)
+    password: str = Field(..., min_length=8, max_length=256)
+    confirm_password: str = Field(..., min_length=8, max_length=256)
+    accepted_terms: bool = False
+    admin_invite_code: str = Field(default="", max_length=128)
+
+
+def _check_admin_signup_authorization(role: str, invite_code: str, settings: Settings) -> None:
+    if role != "admin":
+        return
+    configured_code = (settings.auth_admin_signup_code or "").strip()
+    if not configured_code:
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator self-registration requires AUTH_ADMIN_SIGNUP_CODE in backend/.env, or provisioning by an existing Administrator.",
+        )
+    if not invite_code or not hmac.compare_digest(invite_code.strip(), configured_code):
+        raise HTTPException(status_code=403, detail="Invalid Administrator invite code.")
+
+
+@router.get("/captcha")
+def get_captcha(store: AuthStore = Depends(get_auth_store)):
+    answer = generate_captcha_text(6)
+    cid = store.create_captcha(answer, ttl_sec=300)
+    return {
+        "captchaId": cid,
+        "svg": render_captcha_svg(answer),
+        "expiresIn": 300,
+    }
+
+
+@router.get("/registration-config")
+def get_registration_config(settings: Settings = Depends(get_settings)):
+    return {
+        "smtpConfigured": smtp_is_configured(settings),
+        "smsConfigured": twilio_is_configured(settings),
+        "adminInviteConfigured": bool((settings.auth_admin_signup_code or "").strip()),
+        "roles": ["viewer", "operator", "admin"],
+    }
+
+
+@router.post("/send-verification")
+def send_verification(
+    payload: SendVerificationRequest,
+    settings: Settings = Depends(get_settings),
+    store: AuthStore = Depends(get_auth_store),
+):
+    if not payload.accepted_terms:
+        raise HTTPException(status_code=400, detail="You must accept the Terms & Conditions to continue.")
+    if payload.password != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="Password and Confirm Password do not match.")
+    _check_admin_signup_authorization(payload.role, payload.admin_invite_code, settings)
+
+    try:
+        normalized = store.validate_registration_inputs(
+            username=payload.username,
+            email=payload.email,
+            phone=payload.phone,
+            role=payload.role,
+        )
+        store.verify_and_consume_captcha(payload.captcha_id, payload.captcha_answer)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if (
+        settings.app_env != "local"
+        and not smtp_is_configured(settings)
+        and not twilio_is_configured(settings)
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="Email or SMS verification gateway must be configured in production.",
+        )
+
+    issued = store.create_verification_code(
+        username=normalized["username"],
+        email=normalized["email"],
+        phone=normalized["phone"],
+        role=normalized["role"],
+    )
+
+    email_result = send_verification_email(
+        settings=settings,
+        to_email=normalized["email"],
+        username=normalized["displayName"],
+        role=normalized["role"],
+        code=issued["code"],
+    )
+    sms_result = send_verification_sms(
+        settings=settings,
+        to_phone=normalized["phone"],
+        code=issued["code"],
+    )
+
+    if smtp_is_configured(settings) and email_result["status"] == "failed":
+        raise HTTPException(status_code=502, detail=email_result["detail"])
+
+    sandbox_code = None
+    if (
+        not smtp_is_configured(settings)
+        and not twilio_is_configured(settings)
+        and settings.app_env == "local"
+    ):
+        sandbox_code = issued["code"]
+
+    return {
+        "verificationId": issued["verificationId"],
+        "expiresIn": issued["expiresIn"],
+        "email": normalized["email"],
+        "phone": normalized["phone"],
+        "emailDelivery": email_result,
+        "smsDelivery": sms_result,
+        "localSandboxCode": sandbox_code,
+    }
+
+
+@router.post("/register")
+def register_account(
+    payload: RegisterRequest,
+    settings: Settings = Depends(get_settings),
+    store: AuthStore = Depends(get_auth_store),
+):
+    if not payload.accepted_terms:
+        raise HTTPException(status_code=400, detail="You must accept the Terms & Conditions before creating an account.")
+    if payload.password != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="Password and Confirm Password do not match.")
+    _check_admin_signup_authorization(payload.role, payload.admin_invite_code, settings)
+
+    try:
+        normalized = store.validate_registration_inputs(
+            username=payload.username,
+            email=payload.email,
+            phone=payload.phone,
+            role=payload.role,
+            display_name=payload.display_name,
+        )
+        store.verify_and_consume_code(
+            verification_id=payload.verification_id,
+            username=normalized["username"],
+            email=normalized["email"],
+            phone=normalized["phone"],
+            code=payload.verification_code,
+        )
+        created = store.create_user(
+            username=normalized["username"],
+            display_name=normalized["displayName"],
+            role=normalized["role"],
+            password=payload.password,
+            allowed_projects=["*"],
+            email=normalized["email"],
+            phone=normalized["phone"],
+            email_verified=smtp_is_configured(settings),
+            phone_verified=twilio_is_configured(settings),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    welcome_result = send_welcome_email(
+        settings=settings,
+        to_email=normalized["email"],
+        username=normalized["displayName"],
+        role=normalized["role"],
+    )
+
+    auth_user = AuthenticatedUser(
+        username=created["username"],
+        display_name=created["displayName"],
+        role=created["role"],
+        allowed_projects=created["allowedProjects"],
+        email=created.get("email"),
+        phone=created.get("phone"),
+    )
+    return {
+        "accessToken": store.issue_token(auth_user),
+        "tokenType": "bearer",
+        "expiresIn": store.settings.auth_token_ttl_sec,
+        "user": auth_user.to_public_dict(),
+        "welcomeEmail": welcome_result,
+    }
+
+
 @router.post("/login")
 def login(payload: LoginRequest, store: AuthStore = Depends(get_auth_store)):
     user = store.authenticate(payload.username, payload.password)
     if user is None:
-        raise HTTPException(status_code=401, detail="Invalid username or password.")
+        raise HTTPException(status_code=401, detail="Invalid username/email or password.")
     token = store.issue_token(user)
     return {
         "accessToken": token,

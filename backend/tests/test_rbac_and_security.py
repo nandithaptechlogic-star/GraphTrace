@@ -160,3 +160,191 @@ def test_demo_viewer_endpoint_issues_strictly_read_only_token():
     assert anon.get("/api/graph/stats", headers=hdr).status_code == 200
     assert anon.post("/api/ingest/samples", headers=hdr).status_code == 403
     assert anon.get("/api/admin/users", headers=hdr).status_code == 403
+
+
+def test_self_registration_captcha_verification_role_guard_and_login_by_gmail(monkeypatch):
+    import app.api.auth as auth_api
+    import app.auth.notifications as auth_notif
+
+    anon = TestClient(app)
+    admin = authenticated_client(app, role="admin")
+    test_uname = "Nanditha Custom"
+    test_email = "nanditha.custom@gmail.com"
+    admin.delete(f"/api/admin/users/{test_uname.lower()}")
+
+    # Capture CAPTCHA code strictly in-process for verification test
+    issued_captchas = []
+    orig_gen = auth_notif.generate_captcha_text
+
+    def capture_captcha(length: int = 6) -> str:
+        val = orig_gen(length)
+        issued_captchas.append(val)
+        return val
+
+    monkeypatch.setattr(auth_api, "generate_captcha_text", capture_captcha)
+
+    try:
+        cap1 = anon.get("/api/auth/captcha")
+        assert cap1.status_code == 200
+        assert "<svg" in cap1.json()["svg"]
+        cid1 = cap1.json()["captchaId"]
+        code1 = issued_captchas[-1]
+
+        # 1. Missing Terms rejected
+        r_terms = anon.post(
+            "/api/auth/send-verification",
+            json={
+                "username": test_uname,
+                "email": test_email,
+                "phone": "+919876543210",
+                "role": "operator",
+                "password": "StrongPass#26",
+                "confirm_password": "StrongPass#26",
+                "captcha_id": cid1,
+                "captcha_answer": code1,
+                "accepted_terms": False,
+            },
+        )
+        assert r_terms.status_code == 400
+
+        # 2. Password mismatch rejected
+        r_mismatch = anon.post(
+            "/api/auth/send-verification",
+            json={
+                "username": test_uname,
+                "email": test_email,
+                "phone": "+919876543210",
+                "role": "operator",
+                "password": "StrongPass#26",
+                "confirm_password": "Different#26",
+                "captcha_id": cid1,
+                "captcha_answer": code1,
+                "accepted_terms": True,
+            },
+        )
+        assert r_mismatch.status_code == 400
+
+        # 3. Admin role without AUTH_ADMIN_SIGNUP_CODE rejected with 403
+        r_admin_denied = anon.post(
+            "/api/auth/send-verification",
+            json={
+                "username": test_uname,
+                "email": test_email,
+                "phone": "+919876543210",
+                "role": "admin",
+                "password": "StrongPass#26",
+                "confirm_password": "StrongPass#26",
+                "captcha_id": cid1,
+                "captcha_answer": code1,
+                "accepted_terms": True,
+            },
+        )
+        assert r_admin_denied.status_code == 403
+
+        # 4. Wrong CAPTCHA answer rejected and consumes challenge
+        r_bad_cap = anon.post(
+            "/api/auth/send-verification",
+            json={
+                "username": test_uname,
+                "email": test_email,
+                "phone": "+919876543210",
+                "role": "operator",
+                "password": "StrongPass#26",
+                "confirm_password": "StrongPass#26",
+                "captcha_id": cid1,
+                "captcha_answer": "WRONG0",
+                "accepted_terms": True,
+            },
+        )
+        assert r_bad_cap.status_code == 400
+
+        # Consumed CAPTCHA cannot be reused even with right answer
+        r_reused_cap = anon.post(
+            "/api/auth/send-verification",
+            json={
+                "username": test_uname,
+                "email": test_email,
+                "phone": "+919876543210",
+                "role": "operator",
+                "password": "StrongPass#26",
+                "confirm_password": "StrongPass#26",
+                "captcha_id": cid1,
+                "captcha_answer": code1,
+                "accepted_terms": True,
+            },
+        )
+        assert r_reused_cap.status_code == 400
+
+        # 5. Fresh CAPTCHA succeeds -> honest delivery status reported + OTP issued
+        cap2 = anon.get("/api/auth/captcha")
+        cid2 = cap2.json()["captchaId"]
+        code2 = issued_captchas[-1]
+        r_send = anon.post(
+            "/api/auth/send-verification",
+            json={
+                "username": test_uname,
+                "email": test_email,
+                "phone": "+91 98765 43210",
+                "role": "operator",
+                "password": "StrongPass#26",
+                "confirm_password": "StrongPass#26",
+                "captcha_id": cid2,
+                "captcha_answer": code2,
+                "accepted_terms": True,
+            },
+        )
+        assert r_send.status_code == 200
+        send_body = r_send.json()
+        assert send_body["emailDelivery"]["status"] in ("not_configured", "sent")
+        assert send_body["smsDelivery"]["status"] in ("not_configured", "sent")
+        vid = send_body["verificationId"]
+        otp = send_body["localSandboxCode"]
+        assert otp and len(otp) == 6
+
+        # 6. Wrong OTP fails cleanly
+        r_wrong_otp = anon.post(
+            "/api/auth/register",
+            json={
+                "verification_id": vid,
+                "verification_code": "000000" if otp != "000000" else "999999",
+                "username": test_uname,
+                "email": test_email,
+                "phone": "+91 98765 43210",
+                "role": "operator",
+                "password": "StrongPass#26",
+                "confirm_password": "StrongPass#26",
+                "accepted_terms": True,
+            },
+        )
+        assert r_wrong_otp.status_code == 400
+
+        # 7. Valid OTP creates user, issues JWT, reports welcome email status cleanly
+        r_reg = anon.post(
+            "/api/auth/register",
+            json={
+                "verification_id": vid,
+                "verification_code": otp,
+                "username": test_uname,
+                "email": test_email,
+                "phone": "+91 98765 43210",
+                "role": "operator",
+                "password": "StrongPass#26",
+                "confirm_password": "StrongPass#26",
+                "accepted_terms": True,
+            },
+        )
+        assert r_reg.status_code == 200
+        reg_body = r_reg.json()
+        assert reg_body["user"]["role"] == "operator"
+        assert reg_body["user"]["email"] == test_email
+        assert reg_body["welcomeEmail"]["status"] in ("not_configured", "sent", "failed")
+
+        # 8. User can sign in with custom username OR Gmail address
+        r_login_email = anon.post(
+            "/api/auth/login",
+            json={"username": test_email, "password": "StrongPass#26"},
+        )
+        assert r_login_email.status_code == 200
+        assert r_login_email.json()["user"]["username"] == test_uname.lower()
+    finally:
+        admin.delete(f"/api/admin/users/{test_uname.lower()}")

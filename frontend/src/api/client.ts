@@ -3,6 +3,7 @@ import type {
   AbstractionLevel,
   AdminUserRecord,
   AuthUser,
+  CaptchaChallenge,
   GraphNode,
   GraphStats,
   GroupClustersResponse,
@@ -13,7 +14,9 @@ import type {
   LoginResponse,
   Neo4jConnectionInfo,
   NodeDetails,
+  RegistrationConfig,
   RoleDefinition,
+  SendVerificationResponse,
   SubgraphResponse,
   UserRole,
 } from '../types/graph';
@@ -290,6 +293,46 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
+    });
+    setAuthToken(res.accessToken);
+    return res;
+  },
+  getCaptcha: () => requestJson<CaptchaChallenge>('/api/auth/captcha', undefined, 8000),
+  registrationConfig: () => requestJson<RegistrationConfig>('/api/auth/registration-config', undefined, 8000),
+  sendVerification: (payload: {
+    username: string;
+    email: string;
+    phone: string;
+    role: UserRole;
+    password: string;
+    confirm_password: string;
+    captcha_id: string;
+    captcha_answer: string;
+    accepted_terms: boolean;
+    admin_invite_code?: string;
+  }) =>
+    requestJson<SendVerificationResponse>('/api/auth/send-verification', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  registerAccount: async (payload: {
+    verification_id: string;
+    verification_code: string;
+    username: string;
+    display_name?: string;
+    email: string;
+    phone: string;
+    role: UserRole;
+    password: string;
+    confirm_password: string;
+    accepted_terms: boolean;
+    admin_invite_code?: string;
+  }): Promise<LoginResponse> => {
+    const res = await requestJson<LoginResponse>('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
     });
     setAuthToken(res.accessToken);
     return res;

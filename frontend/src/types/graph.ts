@@ -134,6 +134,38 @@ export interface AuthUser {
   role: UserRole;
   allowedProjects: string[];
   permissions: string[];
+  email?: string | null;
+  phone?: string | null;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
+}
+
+export interface CaptchaChallenge {
+  captchaId: string;
+  svg: string;
+  expiresIn: number;
+}
+
+export interface RegistrationConfig {
+  smtpConfigured: boolean;
+  smsConfigured: boolean;
+  adminInviteConfigured: boolean;
+  roles: UserRole[];
+}
+
+export interface DeliveryStatus {
+  status: 'sent' | 'not_configured' | 'failed';
+  detail: string;
+}
+
+export interface SendVerificationResponse {
+  verificationId: string;
+  expiresIn: number;
+  email: string;
+  phone: string;
+  emailDelivery: DeliveryStatus;
+  smsDelivery: DeliveryStatus;
+  localSandboxCode?: string | null;
 }
 
 export interface LoginResponse {
@@ -141,6 +173,7 @@ export interface LoginResponse {
   tokenType: string;
   expiresIn: number;
   user: AuthUser;
+  welcomeEmail?: DeliveryStatus;
 }
 
 export interface AdminUserRecord extends AuthUser {
