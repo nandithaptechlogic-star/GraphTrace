@@ -1196,4 +1196,88 @@ describe('CogniVex App UI & State Regression Suite', () => {
       expect(screen.getByTestId('server-clusters-bar')).toHaveTextContent('APP.API.ARTICLES (2)');
     });
   });
+
+  it('keeps Programs and Tables in their own unit squares without creating catch-all DEFAULT mega-rectangles', async () => {
+    lastAddedElements = [];
+    const pgmAcct: GraphNode = {
+      id: 'prog:DEFAULT:ACCTMGR',
+      label: 'ACCTMGR',
+      nodeType: 'Program',
+      properties: { projectName: 'DEFAULT', programId: 'ACCTMGR', sourceFile: 'ACCTMGR.cbl' },
+    };
+    const varAcct: GraphNode = {
+      id: 'var:DEFAULT:ACCT-ACTIVE',
+      label: 'ACCT-ACTIVE',
+      nodeType: 'Variable',
+      properties: { projectName: 'DEFAULT', programId: 'ACCTMGR', sourceFile: 'CUSTCOPY.cpy' },
+    };
+    const pgmRate: GraphNode = {
+      id: 'prog:DEFAULT:RATECALC',
+      label: 'RATECALC',
+      nodeType: 'Program',
+      properties: { projectName: 'DEFAULT', programId: 'RATECALC', sourceFile: 'RATECALC.cbl' },
+    };
+    const varRate: GraphNode = {
+      id: 'var:DEFAULT:EFF-RATE',
+      label: 'EFF-RATE',
+      nodeType: 'Variable',
+      properties: { projectName: 'DEFAULT', programId: 'RATECALC', sourceFile: 'RATECALC.cbl' },
+    };
+    const tblLoan: GraphNode = {
+      id: 'table:BANKING_CORE.LOAN_LEDGER',
+      label: 'LOAN_LEDGER',
+      nodeType: 'Table',
+      properties: { projectName: 'BANKING_CORE', schemaName: 'BANKING_CORE', sourceFile: 'BANKING_SCHEMA.sql' },
+    };
+    const colPrincipal: GraphNode = {
+      id: 'col:BANKING_CORE.LOAN_LEDGER:PRINCIPAL',
+      label: 'PRINCIPAL',
+      nodeType: 'Column',
+      properties: {
+        tableName: 'LOAN_LEDGER',
+        qualifiedTable: 'BANKING_CORE.LOAN_LEDGER',
+        schemaName: 'BANKING_CORE',
+        sourceFile: 'BANKING_SCHEMA.sql',
+      },
+    };
+
+    vi.spyOn(api, 'overview').mockResolvedValue({
+      nodes: [pgmAcct, varAcct, pgmRate, varRate, tblLoan, colPrincipal],
+      edges: [],
+      truncated: false,
+      hasMore: false,
+      offset: 0,
+      limit: 140,
+    });
+    vi.spyOn(api, 'groups').mockResolvedValue({
+      groupBy: 'program',
+      offset: 0,
+      limit: 80,
+      hasMore: false,
+      nextOffset: null,
+      groups: [],
+      clusterSubgraph: { nodes: [], edges: [], truncated: false },
+    });
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const groupSelect = screen.getByLabelText('Group nodes');
+    fireEvent.change(groupSelect, { target: { value: 'program' } });
+
+    await waitFor(() => {
+      const parentIds = lastAddedElements
+        .filter((el) => String(el.data?.id ?? '').startsWith('group:prog:'))
+        .map((el) => el.data?.id);
+      expect(parentIds).toContain('group:prog:ACCTMGR');
+      expect(parentIds).toContain('group:prog:RATECALC');
+      expect(parentIds).toContain('group:prog:BANKING_CORE.LOAN_LEDGER');
+      expect(parentIds).not.toContain('group:prog:DEFAULT');
+      expect(parentIds).not.toContain('group:prog:BANKING_CORE');
+      expect(lastAddedElements.find((el) => el.data?.id === pgmAcct.id)?.data?.parent).toBe('group:prog:ACCTMGR');
+      expect(lastAddedElements.find((el) => el.data?.id === varAcct.id)?.data?.parent).toBe('group:prog:ACCTMGR');
+      expect(lastAddedElements.find((el) => el.data?.id === tblLoan.id)?.data?.parent).toBe('group:prog:BANKING_CORE.LOAN_LEDGER');
+      expect(lastAddedElements.find((el) => el.data?.id === colPrincipal.id)?.data?.parent).toBe('group:prog:BANKING_CORE.LOAN_LEDGER');
+    });
+  });
 });

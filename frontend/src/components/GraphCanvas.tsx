@@ -136,36 +136,39 @@ function resolveGroupKeyAndLabel(
   };
 
   const progId = str(props.programId);
-  if (progId && node.nodeType !== 'Program') {
+  if (progId) {
     return { key: progId.toUpperCase(), display: stripSysPrefix(progId) };
   }
 
   const modName = str(props.moduleName);
-  if (modName && node.nodeType !== 'Module') {
+  if (modName) {
     return { key: modName.toUpperCase(), display: stripSysPrefix(modName) };
   }
 
-  const qualTbl = str(props.qualifiedTable) || str(props.tableName);
-  if (qualTbl && node.nodeType !== 'Table') {
+  const qualTbl =
+    str(props.qualifiedTable) ||
+    str(props.tableName) ||
+    (node.nodeType === 'Table' ? (str(props.schemaName) ? `${str(props.schemaName)}.${node.label}` : node.label) : '');
+  if (qualTbl) {
     return { key: qualTbl.toUpperCase(), display: qualTbl };
   }
 
-  // Group top-level Module / Program / Table nodes by source folder or schema
   const srcFile = str(props.sourceFile).replace(/\\/g, '/');
-  if (srcFile.includes('/')) {
+  if (node.nodeType === 'Endpoint' && srcFile) {
+    const noExt = srcFile.replace(/\.[^/.]+$/, '');
+    const dotted = noExt.split('/').filter(Boolean).join('.');
+    if (dotted) {
+      return { key: dotted.toUpperCase(), display: stripSysPrefix(dotted) };
+    }
+  }
+
+  // Group Module / File nodes without module metadata by their source folder
+  if ((node.nodeType === 'Module' || node.nodeType === 'File') && srcFile.includes('/')) {
     const parts = srcFile.split('/').filter(Boolean);
     if (parts.length >= 2) {
       const folderPath = parts.slice(0, Math.min(2, parts.length - 1)).join('/');
       return { key: `DIR:${folderPath.toUpperCase()}`, display: folderPath };
     }
-  }
-  const schema = str(props.schemaName);
-  if (schema) {
-    return { key: schema.toUpperCase(), display: schema };
-  }
-  const sysFallback = str(props.systemName) || str(props.projectName);
-  if (sysFallback && node.nodeType !== 'System') {
-    return { key: sysFallback.toUpperCase(), display: sysFallback };
   }
   return null;
 }
@@ -807,16 +810,16 @@ export function GraphCanvas({
                 quality: 'default',
                 randomize: !isLayoutOnlySwitch,
                 fit: true,
-                nodeRepulsion: groupMode !== 'none' ? 11000 : 22000,
-                idealEdgeLength: groupMode !== 'none' ? 78 : 118,
-                nodeSeparation: groupMode !== 'none' ? 76 : 110,
+                nodeRepulsion: groupMode !== 'none' ? 14000 : 22000,
+                idealEdgeLength: groupMode !== 'none' ? 84 : 118,
+                nodeSeparation: groupMode !== 'none' ? 85 : 110,
                 edgeElasticity: groupMode !== 'none' ? 0.25 : 0.4,
-                nestingFactor: groupMode !== 'none' ? 0.1 : 0.1,
-                gravity: groupMode !== 'none' ? 0.35 : 0.22,
-                gravityCompound: 2.2,
-                gravityRangeCompound: 1.8,
+                nestingFactor: groupMode !== 'none' ? 0.12 : 0.1,
+                gravity: groupMode !== 'none' ? 0.32 : 0.22,
+                gravityCompound: 2.6,
+                gravityRangeCompound: 2.0,
                 numIter: 2500,
-                tile: true,
+                tile: groupMode === 'none',
                 tilingPaddingVertical: groupMode !== 'none' ? 28 : 44,
                 tilingPaddingHorizontal: groupMode !== 'none' ? 28 : 64,
                 padding: 44,
