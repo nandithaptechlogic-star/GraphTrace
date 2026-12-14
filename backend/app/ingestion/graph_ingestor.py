@@ -1032,6 +1032,14 @@ def delete_project_graph(db: Neo4jManager, project_name: str) -> Dict[str, Any]:
                 sys_id=f"sys:{proj}",
             ).single()
             deleted_systems = int(orphan_sys["cnt"]) if orphan_sys else 0
+
+            tx.run(
+                """
+                MATCH (e:Enterprise)
+                WHERE NOT (e)-[:HAS_SYSTEM]->()
+                DETACH DELETE e
+                """
+            )
             tx.commit()
 
     from app.graph.queries import invalidate_graph_cache
