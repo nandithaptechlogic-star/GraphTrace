@@ -709,12 +709,17 @@ textarea:focus-visible {
   bottom: 14px;
   left: 14px;
   z-index: 8;
-  border-radius: 9px;
-  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  border: 1px solid var(--border);
   background: var(--hud-bg);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 4px 16px rgba(2, 6, 23, 0.12);
-  padding: 5px 6px 6px;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(2, 6, 23, 0.16);
+  padding: 5px;
+  transition: border-color 150ms var(--ease-out);
+}
+
+.cy-minimap-box:hover {
+  border-color: var(--accent-soft-border, rgba(99, 102, 241, 0.45));
 }
 
 .cy-minimap-label {

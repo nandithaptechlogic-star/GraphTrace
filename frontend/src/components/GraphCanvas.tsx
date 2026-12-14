@@ -526,13 +526,24 @@ export function GraphCanvas({
     if (typeof extentFn === 'function') {
       const ext = extentFn.call(cy);
       if (ext && Number.isFinite(ext.x1)) {
-        const vx1 = Math.max(1, mapX(ext.x1));
-        const vy1 = Math.max(1, mapY(ext.y1));
-        const vx2 = Math.min(w - 1, mapX(ext.x2));
-        const vy2 = Math.min(h - 1, mapY(ext.y2));
-        ctx.strokeStyle = isDark ? '#ef4444' : '#c81e1e';
-        ctx.lineWidth = 1.4;
-        ctx.strokeRect(vx1, vy1, Math.max(6, vx2 - vx1), Math.max(6, vy2 - vy1));
+        const vx1 = Math.max(2, mapX(ext.x1));
+        const vy1 = Math.max(2, mapY(ext.y1));
+        const vx2 = Math.min(w - 2, mapX(ext.x2));
+        const vy2 = Math.min(h - 2, mapY(ext.y2));
+        const rw = Math.max(8, vx2 - vx1);
+        const rh = Math.max(8, vy2 - vy1);
+        ctx.fillStyle = isDark ? 'rgba(99, 102, 241, 0.09)' : 'rgba(79, 70, 229, 0.07)';
+        ctx.strokeStyle = isDark ? 'rgba(129, 140, 248, 0.72)' : 'rgba(79, 70, 229, 0.68)';
+        ctx.lineWidth = 1.25;
+        if (typeof ctx.roundRect === 'function') {
+          ctx.beginPath();
+          ctx.roundRect(vx1, vy1, rw, rh, 4);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillRect(vx1, vy1, rw, rh);
+          ctx.strokeRect(vx1, vy1, rw, rh);
+        }
       }
     }
   }, [showMinimap]);
@@ -547,7 +558,10 @@ export function GraphCanvas({
 
   useEffect(() => {
     drawMinimapRef.current = drawMinimap;
-  }, [drawMinimap]);
+    if (showMinimap) {
+      drawMinimap();
+    }
+  }, [drawMinimap, showMinimap]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -925,6 +939,7 @@ export function GraphCanvas({
       const res = styleApi.call(cy, buildCytoscapeStyles(theme));
       res?.update?.();
     }
+    drawMinimapRef.current();
   }, [theme]);
 
   useEffect(() => {
