@@ -1,5 +1,16 @@
-import { useEffect, useState } from 'react';
-import { ArrowDownRight, Database, Moon, Sun, UserPlus, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowRight,
+  Database,
+  Download,
+  FolderGit2,
+  MessageSquare,
+  Moon,
+  Sun,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import type { AuthUser, HealthResponse } from '../types/graph';
 import { AuthPortal } from './AuthPortal';
 import type { ThemeMode } from './GraphCanvas';
@@ -13,331 +24,486 @@ interface LandingPageProps {
   onOpenAuthPage?: (mode: 'login' | 'register') => void;
 }
 
-type SpecimenMode = 'calls' | 'io' | 'impact';
-type CapabilityKey = 'cobol' | 'sql' | 'polyglot' | 'query';
-
-interface SpecimenNode {
+interface FlowNode {
   id: string;
-  label: string;
-  kind: string;
-  x: number;
-  y: number;
-  color: string;
-  file: string;
-  upstream: string[];
-  downstream: string[];
+  tier: 'entry' | 'logic' | 'data';
+  title: string;
+  subtitle: string;
+  accent: string;
+  summary: string;
+  connectedTo: string[];
 }
 
-const SPECIMEN_NODES: SpecimenNode[] = [
+interface FlowLink {
+  id: string;
+  from: string;
+  to: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+const FLOW_NODES: FlowNode[] = [
   {
-    id: 'ACCTMGR',
-    label: 'ACCTMGR',
-    kind: 'Program',
-    x: 78,
-    y: 78,
-    color: '#818cf8',
-    file: 'ACCTMGR.cbl:48',
-    upstream: [],
-    downstream: ['RATECALC', 'AUDITLOG', 'LOAN_RATES'],
+    id: 'login-route',
+    tier: 'entry',
+    title: 'Customer Portal',
+    subtitle: 'Online banking screen',
+    accent: '#818cf8',
+    summary: 'Customer Portal calls Check Account before reading balances from Accounts Table.',
+    connectedTo: ['check-password', 'users-table'],
   },
   {
-    id: 'BATCHSET',
-    label: 'BATCHSET',
-    kind: 'Program',
-    x: 78,
-    y: 186,
-    color: '#818cf8',
-    file: 'BATCHSET.cbl:72',
-    upstream: [],
-    downstream: ['AUDITLOG', 'AUDITLOG.DAT'],
+    id: 'loan-flow',
+    tier: 'entry',
+    title: 'Nightly Billing',
+    subtitle: 'Legacy batch program',
+    accent: '#60a5fa',
+    summary: 'Nightly Billing triggers Interest Engine to update Loans Table.',
+    connectedTo: ['rate-calc', 'loans-table'],
   },
   {
-    id: 'RATECALC',
-    label: 'RATECALC',
-    kind: 'Program',
-    x: 280,
-    y: 78,
-    color: '#34d399',
-    file: 'RATECALC.cbl:112',
-    upstream: ['ACCTMGR'],
-    downstream: ['LOAN_RATES', 'AUDITLOG'],
+    id: 'check-password',
+    tier: 'logic',
+    title: 'Check Account',
+    subtitle: 'Verifies customer access',
+    accent: '#34d399',
+    summary: 'Check Account verifies permissions for Customer Portal using Accounts Table.',
+    connectedTo: ['login-route', 'users-table'],
   },
   {
-    id: 'AUDITLOG',
-    label: 'AUDITLOG',
-    kind: 'Program',
-    x: 280,
-    y: 186,
-    color: '#34d399',
-    file: 'AUDITLOG.cbl:31',
-    upstream: ['ACCTMGR', 'BATCHSET', 'RATECALC'],
-    downstream: ['AUDITLOG.DAT'],
+    id: 'rate-calc',
+    tier: 'logic',
+    title: 'Interest Engine',
+    subtitle: 'Calculates monthly rate',
+    accent: '#2dd4bf',
+    summary: 'Interest Engine calculates charges for Nightly Billing across Accounts Table and Loans Table.',
+    connectedTo: ['loan-flow', 'loans-table', 'users-table'],
   },
   {
-    id: 'LOAN_RATES',
-    label: 'LOAN_RATES',
-    kind: 'Table',
-    x: 478,
-    y: 78,
-    color: '#fbbf24',
-    file: 'BANKING_SCHEMA.sql:14',
-    upstream: ['RATECALC', 'ACCTMGR'],
-    downstream: [],
+    id: 'users-table',
+    tier: 'data',
+    title: 'Accounts Table',
+    subtitle: 'Balances & status',
+    accent: '#fbbf24',
+    summary: 'Accounts Table is shared by both Customer Portal and Nightly Billing via Interest Engine.',
+    connectedTo: ['login-route', 'check-password', 'rate-calc'],
   },
   {
-    id: 'AUDITLOG.DAT',
-    label: 'AUDITLOG.DAT',
-    kind: 'File',
-    x: 478,
-    y: 186,
-    color: '#2dd4bf',
-    file: 'AUDITLOG.cbl:19',
-    upstream: ['AUDITLOG'],
-    downstream: [],
+    id: 'loans-table',
+    tier: 'data',
+    title: 'Loans Table',
+    subtitle: 'Rates & due amounts',
+    accent: '#f472b6',
+    summary: 'Loans Table stores loan balances recalculated by Interest Engine.',
+    connectedTo: ['loan-flow', 'rate-calc'],
   },
 ];
 
-const SPECIMEN_EDGES = [
-  { from: 'ACCTMGR', to: 'RATECALC', type: 'CALLS', category: 'calls', offsetX: 0, offsetY: -16 },
-  { from: 'ACCTMGR', to: 'AUDITLOG', type: 'CALLS', category: 'calls', offsetX: -12, offsetY: 10 },
-  { from: 'BATCHSET', to: 'AUDITLOG', type: 'CALLS', category: 'calls', offsetX: 0, offsetY: 16 },
-  { from: 'RATECALC', to: 'AUDITLOG', type: 'CALLS', category: 'calls', offsetX: 34, offsetY: 0 },
-  { from: 'RATECALC', to: 'LOAN_RATES', type: 'READS', category: 'io', offsetX: 0, offsetY: -16 },
-  { from: 'AUDITLOG', to: 'AUDITLOG.DAT', type: 'WRITES', category: 'io', offsetX: 0, offsetY: 16 },
+const FLOW_EDGES: Array<{ id: string; from: string; to: string }> = [
+  { id: 'l1', from: 'login-route', to: 'check-password' },
+  { id: 'l2', from: 'loan-flow', to: 'rate-calc' },
+  { id: 'l3', from: 'check-password', to: 'users-table' },
+  { id: 'l4', from: 'rate-calc', to: 'users-table' },
+  { id: 'l5', from: 'rate-calc', to: 'loans-table' },
 ];
 
-const CAPABILITY_TABS: Array<{
-  key: CapabilityKey;
-  tab: string;
-  heading: string;
-  body: string;
-  sourceLabel: string;
-  engineBadge: string;
-  code: string;
-  relations: string[];
-}> = [
+const FALLBACK_LINKS: FlowLink[] = [
+  { id: 'l1', from: 'login-route', to: 'check-password', x1: 174, y1: 75, x2: 206, y2: 75 },
+  { id: 'l2', from: 'loan-flow', to: 'rate-calc', x1: 174, y1: 151, x2: 206, y2: 151 },
+  { id: 'l3', from: 'check-password', to: 'users-table', x1: 380, y1: 75, x2: 412, y2: 75 },
+  { id: 'l4', from: 'rate-calc', to: 'users-table', x1: 380, y1: 146, x2: 412, y2: 80 },
+  { id: 'l5', from: 'rate-calc', to: 'loans-table', x1: 380, y1: 151, x2: 412, y2: 151 },
+];
+
+const KEY_FEATURES = [
   {
-    key: 'cobol',
-    tab: 'COBOL & Copybooks',
-    heading: 'Structured COBOL & copybook tracing.',
-    body: 'ProLeap parses programs, sections, paragraphs, PERFORM THRU ranges, dynamic CALL targets, and copybook-expanded line numbers.',
-    sourceLabel: 'COBOL Source & Copybooks',
-    engineBadge: 'ProLeap AST',
-    code: `PERFORM 200-CALC THRU 299-EXIT\nEXEC SQL SELECT VALUE INTO :WS-VAL FROM TABLE_NAME`,
-    relations: ['PERFORMS target', 'READS SQL table', 'CALLS module'],
+    id: 'upload',
+    title: 'Turn any project into a visual map',
+    description:
+      'Drop in a folder, ZIP file, GitHub link, or database and see how files, functions, and tables connect.',
+    badge: 'Any project source',
+    example: 'Drop a folder or paste a GitHub link to inspect every relationship.',
+    icon: FolderGit2,
   },
   {
-    key: 'sql',
-    tab: 'SQL & MariaDB',
-    heading: 'Schema-qualified tables, keys, and triggers.',
-    body: 'sqlglot parses CREATE TABLE, ALTER TABLE foreign keys, views, stored procedures, and triggers, while live MariaDB introspection reads metadata safely.',
-    sourceLabel: 'BANKING_SCHEMA.sql · Schema PUBLIC',
-    engineBadge: 'sqlglot DDL',
-    code: `CREATE TABLE LOAN_RATES (\n  RATE_CODE CHAR(4) PRIMARY KEY,\n  BASE_APR DECIMAL(5,3) NOT NULL\n);`,
-    relations: ['LOAN_RATES HAS_COLUMN RATE_CODE', 'LOAN_RATES HAS_COLUMN BASE_APR', 'EXEC SQL REFERENCES LOAN_RATES'],
+    id: 'impact',
+    title: 'See what breaks before editing',
+    description:
+      'Click any screen, function, or table column to highlight everything that depends on it upstream and downstream.',
+    badge: 'Change safety',
+    example: 'Click a table column once and immediately see every module that reads it.',
+    icon: Activity,
   },
   {
-    key: 'polyglot',
-    tab: 'TS / Python / Rust',
-    heading: 'Multi-language AST extraction in one graph.',
-    body: 'TypeScript Compiler API, tree-sitter-rust, and Python import alias resolution trace modules, classes, Express routes, and function calls cleanly.',
-    sourceLabel: 'invoiceController.js · Express Route',
-    engineBadge: 'TS Compiler API',
-    code: `router.route('/invoice/create')\n  .post(catchErrors(create));\nconst Invoice = mongoose.model('Invoice');`,
-    relations: ['router EXPOSES /invoice/create', 'create USES Invoice', 'module IMPORTS mongoose'],
+    id: 'questions',
+    title: 'Ask questions in plain English',
+    description:
+      'Ask what a file does or where a table is used and get clear answers linked right back to the exact file and line.',
+    badge: 'Plain-English answers',
+    example: '"Which modules touch Users Table?" returns direct answers with line links.',
+    icon: MessageSquare,
   },
   {
-    key: 'query',
-    tab: 'Plain-English Query',
-    heading: 'Ask without writing Cypher.',
-    body: 'Questions route through validated read-only graph templates with grounded Neo4j citations—and fall back deterministically if an LLM is offline.',
-    sourceLabel: 'Question: Which programs depend on AUDITLOG?',
-    engineBadge: 'Neo4j Grounded',
-    code: `Verified Answer:\nACCTMGR, BATCHSET, and RATECALC call AUDITLOG;\ndownstream I/O writes AUDITLOG.DAT.`,
-    relations: ['ACCTMGR.cbl:48 CALLS AUDITLOG', 'BATCHSET.cbl:72 CALLS AUDITLOG', 'AUDITLOG.cbl:19 WRITES AUDITLOG.DAT'],
+    id: 'export',
+    title: 'Search, arrange, and download',
+    description:
+      'Find any item fast, switch layouts, group related files together, and download your map as PNG, SVG, JSON, or CSV.',
+    badge: 'Instant exports',
+    example: 'Save clean high-res graph images or structured exports in one click.',
+    icon: Download,
   },
 ];
 
 const TEAM_MEMBERS = [
-  { name: 'Shivani Shenoy', role: 'Team Leader' },
-  { name: 'Akash Suragimath', role: 'Member' },
-  { name: 'Nanditha P', role: 'Member' },
-  { name: 'Revathi', role: 'Member' },
+  { name: 'Shivani Shenoy', role: 'Team Leader', initials: 'SS' },
+  { name: 'Akash Suragimath', role: 'Member', initials: 'AS' },
+  { name: 'Nanditha P', role: 'Member', initials: 'NP' },
+  { name: 'Revathi', role: 'Member', initials: 'RV' },
 ];
 
-const ROLE_MATRIX = [
-  {
-    account: 'explorer',
-    role: 'Viewer',
-    permissions: 'Read graph across 6 abstraction levels, search & filter, impact trace, plain-English query, and PNG / SVG / JSON / CSV export.',
-  },
-  {
-    account: 'ingestor',
-    role: 'Operator',
-    permissions: 'Everything in Viewer, plus GitHub repository, ZIP archive, local folder, COBOL, SQL DDL & MariaDB ingestion.',
-  },
-  {
-    account: 'admin',
-    role: 'Administrator',
-    permissions: 'Full workspace control including user & role lifecycle, token revocation, and Neo4j connection diagnostics.',
-  },
-];
+function ConstellationBackdrop({ theme }: { theme: ThemeMode }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-function InteractiveGraphFragment() {
-  const [mode, setMode] = useState<SpecimenMode>('impact');
-  const [selectedId, setSelectedId] = useState<string>('AUDITLOG');
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      ctx = null;
+    }
+    if (!ctx) return;
 
-  const activeNode = SPECIMEN_NODES.find((n) => n.id === selectedId) ?? SPECIMEN_NODES[3];
-  const nodeMap = new Map(SPECIMEN_NODES.map((n) => [n.id, n]));
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    let rafId = 0;
+    let width = window.innerWidth || 1280;
+    let height = window.innerHeight || 800;
+    const pointer = { x: -9999, y: -9999, active: false };
 
-  return (
-    <div className="hero-fragment" data-ui="true">
-      <div className="hf-bar">
-        <span className="hf-title">Live Dependency Trace</span>
-        <div className="hf-modes" role="tablist" aria-label="Preview dependency mode">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'calls'}
-            className={`hf-mode-btn ${mode === 'calls' ? 'active' : ''}`}
-            onClick={() => setMode('calls')}
-          >
-            Calls
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'io'}
-            className={`hf-mode-btn ${mode === 'io' ? 'active' : ''}`}
-            onClick={() => setMode('io')}
-          >
-            Data &amp; SQL
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'impact'}
-            className={`hf-mode-btn ${mode === 'impact' ? 'active' : ''}`}
-            onClick={() => setMode('impact')}
-          >
-            Blast Radius
-          </button>
-        </div>
-      </div>
+    interface Vertex {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      r: number;
+    }
 
-      <svg className="hf-svg" viewBox="0 0 560 258" role="img" aria-label="Interactive dependency graph sample">
-        {SPECIMEN_EDGES.map((edge) => {
-          const src = nodeMap.get(edge.from);
-          const dst = nodeMap.get(edge.to);
-          if (!src || !dst) return null;
-          const highlighted =
-            mode === 'impact'
-              ? edge.from === activeNode.id ||
-                edge.to === activeNode.id ||
-                activeNode.upstream.includes(edge.from) ||
-                activeNode.downstream.includes(edge.to)
-              : edge.category === mode;
-          const ctrlX = (src.x + dst.x) / 2 + (edge.offsetX ?? 0);
-          const ctrlY = (src.y + dst.y) / 2 + edge.offsetY;
-          const labelX = (src.x + 2 * ctrlX + dst.x) / 4;
-          const labelY = (src.y + 2 * ctrlY + dst.y) / 4;
-          return (
-            <g key={`${edge.from}-${edge.to}`} opacity={highlighted ? 1 : 0.22}>
-              <path
-                d={`M ${src.x} ${src.y} Q ${ctrlX} ${ctrlY} ${dst.x} ${dst.y}`}
-                fill="none"
-                stroke={highlighted ? '#818cf8' : '#64748b'}
-                strokeWidth={highlighted ? 2 : 1.2}
-                strokeDasharray={edge.category === 'io' ? '5 4' : undefined}
-              />
-              {highlighted && (
-                <text x={labelX} y={labelY - 5} textAnchor="middle" className="hf-edge-label">
-                  {edge.type}
-                </text>
-              )}
-            </g>
-          );
-        })}
+    const count = Math.min(48, Math.max(24, Math.floor((width * height) / 36000)));
+    const nodes: Vertex[] = Array.from({ length: count }, (_, idx) => {
+      const seedA = Math.sin(idx * 12.9898) * 43758.5453;
+      const seedB = Math.cos(idx * 78.233) * 24634.6345;
+      const rx = seedA - Math.floor(seedA);
+      const ry = seedB - Math.floor(seedB);
+      return {
+        x: rx * width,
+        y: ry * height,
+        vx: ((idx % 2 === 0 ? 1 : -1) * (0.14 + (idx % 5) * 0.04)),
+        vy: ((idx % 3 === 0 ? -1 : 1) * (0.12 + (idx % 4) * 0.04)),
+        r: 1.4 + (idx % 3) * 0.55,
+      };
+    });
 
-        {SPECIMEN_NODES.map((n) => {
-          const isSelected = n.id === activeNode.id;
-          const isUpstream = mode === 'impact' && activeNode.upstream.includes(n.id);
-          const isDownstream = mode === 'impact' && activeNode.downstream.includes(n.id);
-          const dimmed = mode === 'impact' && !isSelected && !isUpstream && !isDownstream;
-          return (
-            <g
-              key={n.id}
-              transform={`translate(${n.x}, ${n.y})`}
-              className="hf-node-g"
-              opacity={dimmed ? 0.36 : 1}
-              onClick={() => setSelectedId(n.id)}
-            >
-              {isSelected && <circle r={22} fill="none" stroke="#818cf8" strokeWidth={2} />}
-              {isUpstream && !isSelected && <circle r={19} fill="none" stroke="#fbbf24" strokeWidth={2} />}
-              {isDownstream && !isSelected && <circle r={19} fill="none" stroke="#34d399" strokeWidth={2} />}
-              <circle r={13} fill={n.color} />
-              <text y={27} textAnchor="middle" className="hf-node-label">
-                {n.label}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+    const syncSize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth || 1280;
+      height = window.innerHeight || 800;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
 
-      <div className="hf-footer">
-        <div className="hf-footer-entity">
-          <span className="hf-dot" style={{ background: activeNode.color }} />
-          <strong>{activeNode.label}</strong>
-          <span className="hf-muted">{activeNode.kind}</span>
-          <span className="hf-muted">{activeNode.file}</span>
-        </div>
-        <div className="hf-footer-counts">
-          <span>{activeNode.upstream.length} upstream</span>
-          <span>{activeNode.downstream.length} downstream</span>
-        </div>
-      </div>
-    </div>
-  );
+    const drawFrame = () => {
+      if (!ctx) return;
+      ctx.clearRect(0, 0, width, height);
+
+      const dark = theme === 'dark';
+      const lineBase = dark ? '129, 140, 248' : '67, 56, 202';
+      const dotBase = dark ? '52, 211, 153' : '16, 185, 129';
+      const maxDist = 175;
+      const pointerDist = 210;
+
+      for (let i = 0; i < nodes.length; i += 1) {
+        const a = nodes[i];
+        if (!reduceMotion) {
+          a.x += a.vx;
+          a.y += a.vy;
+          if (a.x < -20) a.x = width + 20;
+          if (a.x > width + 20) a.x = -20;
+          if (a.y < -20) a.y = height + 20;
+          if (a.y > height + 20) a.y = -20;
+        }
+
+        for (let j = i + 1; j < nodes.length; j += 1) {
+          const b = nodes[j];
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > maxDist) continue;
+
+          let alpha = (1 - dist / maxDist) * (dark ? 0.16 : 0.12);
+          if (pointer.active) {
+            const mx = (a.x + b.x) / 2 - pointer.x;
+            const my = (a.y + b.y) / 2 - pointer.y;
+            const pDist = Math.hypot(mx, my);
+            if (pDist < pointerDist) {
+              alpha += (1 - pDist / pointerDist) * (dark ? 0.24 : 0.18);
+            }
+          }
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = `rgba(${lineBase}, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        if (pointer.active) {
+          const pd = Math.hypot(a.x - pointer.x, a.y - pointer.y);
+          if (pd < pointerDist) {
+            const pAlpha = (1 - pd / pointerDist) * (dark ? 0.34 : 0.24);
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(pointer.x, pointer.y);
+            ctx.strokeStyle = `rgba(${dotBase}, ${pAlpha.toFixed(3)})`;
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+          }
+        }
+      }
+
+      for (let i = 0; i < nodes.length; i += 1) {
+        const n = nodes[i];
+        let dotAlpha = dark ? 0.32 : 0.24;
+        if (pointer.active) {
+          const pd = Math.hypot(n.x - pointer.x, n.y - pointer.y);
+          if (pd < pointerDist) dotAlpha += (1 - pd / pointerDist) * 0.45;
+        }
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+        ctx.fillStyle = i % 3 === 0 ? `rgba(${dotBase}, ${dotAlpha.toFixed(3)})` : `rgba(${lineBase}, ${dotAlpha.toFixed(3)})`;
+        ctx.fill();
+      }
+
+      if (!reduceMotion) {
+        rafId = window.requestAnimationFrame(drawFrame);
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+      pointer.active = true;
+    };
+    const onPointerLeave = () => {
+      pointer.active = false;
+    };
+
+    syncSize();
+    drawFrame();
+    window.addEventListener('resize', syncSize);
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerleave', onPointerLeave);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', syncSize);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerleave', onPointerLeave);
+    };
+  }, [theme]);
+
+  return <canvas ref={canvasRef} className="constellation-canvas" aria-hidden="true" />;
 }
 
-function InteractiveCapabilityWorkbench() {
-  const [activeKey, setActiveKey] = useState<CapabilityKey>('cobol');
-  const current = CAPABILITY_TABS.find((t) => t.key === activeKey) ?? CAPABILITY_TABS[0];
+function CodeMapPreview() {
+  const [selectedId, setSelectedId] = useState<string>('check-password');
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusPath, setFocusPath] = useState<boolean>(true);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageBox, setStageBox] = useState<{ w: number; h: number; links: FlowLink[] }>({
+    w: 600,
+    h: 210,
+    links: FALLBACK_LINKS,
+  });
+
+  const measureLinks = useCallback(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    const stageRect = stageEl.getBoundingClientRect();
+    if (stageRect.width < 100 || stageRect.height < 60) return;
+
+    const cardEls = stageEl.querySelectorAll<HTMLElement>('[data-flow-node]');
+    const rects = new Map<string, DOMRect>();
+    cardEls.forEach((el) => {
+      const id = el.dataset.flowNode;
+      if (id) rects.set(id, el.getBoundingClientRect());
+    });
+
+    const computed: FlowLink[] = [];
+    for (const edge of FLOW_EDGES) {
+      const src = rects.get(edge.from);
+      const dst = rects.get(edge.to);
+      if (!src || !dst) continue;
+      computed.push({
+        id: edge.id,
+        from: edge.from,
+        to: edge.to,
+        x1: src.right - stageRect.left,
+        y1: src.top - stageRect.top + src.height / 2,
+        x2: dst.left - stageRect.left,
+        y2: dst.top - stageRect.top + dst.height / 2,
+      });
+    }
+    if (computed.length === FLOW_EDGES.length) {
+      setStageBox({
+        w: Math.round(stageRect.width),
+        h: Math.round(stageRect.height),
+        links: computed,
+      });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    measureLinks();
+    const stageEl = stageRef.current;
+    if (!stageEl || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => measureLinks());
+    ro.observe(stageEl);
+    window.addEventListener('resize', measureLinks);
+    document.fonts?.ready?.then(() => measureLinks()).catch(() => undefined);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measureLinks);
+    };
+  }, [measureLinks]);
+
+  const activeId = hoveredId ?? selectedId;
+  const activeNode = FLOW_NODES.find((n) => n.id === activeId) ?? FLOW_NODES[2];
+
+  const isHighlightedNode = (nodeId: string) => {
+    if (!focusPath && !hoveredId) return true;
+    return nodeId === activeNode.id || activeNode.connectedTo.includes(nodeId);
+  };
+
+  const isHighlightedLink = (link: FlowLink) => {
+    if (!focusPath && !hoveredId) return true;
+    return link.from === activeNode.id || link.to === activeNode.id;
+  };
+
+  const tiers: Array<{ key: FlowNode['tier']; label: string }> = [
+    { key: 'entry', label: 'Screens & Routes' },
+    { key: 'logic', label: 'Functions' },
+    { key: 'data', label: 'Database Tables' },
+  ];
+
+  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+  };
 
   return (
-    <div className="cap-showcase">
-      <div className="cap-left">
-        <div className="cap-tab-list" role="tablist" aria-label="CogniVex extraction capabilities">
-          {CAPABILITY_TABS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="tab"
-              aria-selected={item.key === activeKey}
-              className={`cap-tab-btn ${item.key === activeKey ? 'active' : ''}`}
-              onClick={() => setActiveKey(item.key)}
-            >
-              {item.tab}
-            </button>
-          ))}
+    <div className="glass-diagram-card" data-ui="true" onPointerMove={handleCardPointerMove}>
+      <div className="gd-window-bar">
+        <div className="gd-window-dots" aria-hidden="true">
+          <span />
+          <span />
+          <span />
         </div>
-        <h2>{current.heading}</h2>
-        <p>{current.body}</p>
+        <span className="gd-window-path">cognivex / live-preview</span>
+        <div className="gd-toggle-group" role="tablist" aria-label="Diagram display mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!focusPath}
+            className={`gd-toggle-btn ${!focusPath ? 'active' : ''}`}
+            onClick={() => setFocusPath(false)}
+          >
+            All links
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={focusPath}
+            className={`gd-toggle-btn ${focusPath ? 'active' : ''}`}
+            onClick={() => setFocusPath(true)}
+          >
+            Follow path
+          </button>
+        </div>
       </div>
 
-      <div className="arch-fragment" data-ui="true">
-        <div className="af-row">
-          <span className="af-source">{current.sourceLabel}</span>
-          <span className="af-badge">{current.engineBadge}</span>
+      <div className="gd-header">
+        <div className="gd-heading-group">
+          <span className="gd-title">Interactive connection map</span>
+          <span className="gd-subtitle">Hover or click any block to trace links</span>
         </div>
-        <pre className="af-code">{current.code}</pre>
-        <div className="af-relations">
-          {current.relations.map((rel) => (
-            <span key={rel} className="af-rel-chip">
-              {rel}
-            </span>
+      </div>
+
+      <div className="gd-stage" ref={stageRef}>
+        <svg
+          className="gd-lines-svg"
+          viewBox={`0 0 ${stageBox.w} ${stageBox.h}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {stageBox.links.map((link) => {
+            const active = isHighlightedLink(link);
+            const midX = (link.x1 + link.x2) / 2;
+            const pathD = `M ${link.x1} ${link.y1} C ${midX} ${link.y1}, ${midX} ${link.y2}, ${link.x2} ${link.y2}`;
+            return (
+              <g key={link.id} className={`gd-edge ${active ? 'is-active' : 'is-dimmed'}`}>
+                <path d={pathD} className="gd-edge-base" />
+                {active && <path d={pathD} className="gd-edge-flow" />}
+              </g>
+            );
+          })}
+        </svg>
+
+        <div className="gd-columns">
+          {tiers.map((tier) => (
+            <div key={tier.key} className="gd-col">
+              <div className="gd-col-label">{tier.label}</div>
+              <div className="gd-col-cards">
+                {FLOW_NODES.filter((n) => n.tier === tier.key).map((node) => {
+                  const isActive = node.id === activeNode.id;
+                  const isConnected = isHighlightedNode(node.id);
+                  return (
+                    <button
+                      key={node.id}
+                      type="button"
+                      data-flow-node={node.id}
+                      className={`gd-node-card ${isActive ? 'is-selected' : ''} ${
+                        isConnected ? 'is-lit' : 'is-dimmed'
+                      }`}
+                      onMouseEnter={() => setHoveredId(node.id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onFocus={() => setHoveredId(node.id)}
+                      onBlur={() => setHoveredId(null)}
+                      onClick={() => setSelectedId(node.id)}
+                    >
+                      <span className="gd-node-accent" style={{ background: node.accent }} />
+                      <span className="gd-node-text">
+                        <strong>{node.title}</strong>
+                        <span>{node.subtitle}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           ))}
         </div>
+      </div>
+
+      <div className="gd-footer">
+        <span className="gd-footer-dot" style={{ background: activeNode.accent }} />
+        <p>{activeNode.summary}</p>
       </div>
     </div>
   );
@@ -346,17 +512,25 @@ function InteractiveCapabilityWorkbench() {
 export function ProjectTeamOverview() {
   return (
     <div className="about-overview-stack">
-      <InteractiveCapabilityWorkbench />
-      <div className="team-editorial">
-        <h2>Built by CogniVex</h2>
-        <div className="team-row-list">
-          {TEAM_MEMBERS.map((m) => (
-            <div key={m.name} className="team-row-item">
+      <div className="about-plain-card">
+        <h3>What CogniVex does</h3>
+        <p>
+          Upload a project folder, GitHub link, or database and see how screens, functions, and tables connect before
+          making changes.
+        </p>
+      </div>
+      <div className="team-pill-row">
+        {TEAM_MEMBERS.map((m) => (
+          <div key={m.name} className="team-pill-item">
+            <span className="team-avatar" aria-hidden="true">
+              {m.initials}
+            </span>
+            <div className="team-meta">
               <span className="team-person">{m.name}</span>
               <span className="team-role">{m.role}</span>
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -368,170 +542,231 @@ export function LandingPage({
   onToggleTheme,
   demoViewerEnabled,
   onAuthenticated,
-  onOpenAuthPage,
 }: LandingPageProps) {
+  const [authDialogMode, setAuthDialogMode] = useState<'login' | 'register' | null>(null);
+  const [activeFeatureId, setActiveFeatureId] = useState<string>(KEY_FEATURES[0].id);
+
   useEffect(() => {
-    const items = Array.from(document.querySelectorAll('.reveal-item'));
-    if (items.length === 0) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      items.forEach((el) => el.classList.add('is-visible'));
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('is-visible');
-          }
-        });
-      },
-      { threshold: 0.12 },
-    );
-    items.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, []);
+    if (!authDialogMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAuthDialogMode(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [authDialogMode]);
 
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
 
+  const activeFeature = KEY_FEATURES.find((f) => f.id === activeFeatureId) ?? KEY_FEATURES[0];
+  const ActiveFeatureIcon = activeFeature.icon;
+
   return (
-    <div className="site-shell">
-      <header className="site-nav wrap">
-        <div className="brand-block" title="CogniVex — Enterprise Knowledge Graph Explorer">
-          <div className="brand-mark" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
-              <path d="M5 14L10 5L15 14" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M5 14H15" stroke="currentColor" strokeWidth="1.5" strokeOpacity="0.65" strokeLinecap="round" />
-              <circle cx="10" cy="5" r="2.2" fill="currentColor" />
-              <circle cx="5" cy="14" r="2.2" fill="currentColor" />
-              <circle cx="15" cy="14" r="2.2" fill="currentColor" />
-            </svg>
-          </div>
-          <span className="brand-title">CogniVex</span>
-        </div>
+    <div className="site-shell glass-landing">
+      <div className="glass-ambient" aria-hidden="true">
+        <ConstellationBackdrop theme={theme} />
+        <span className="ambient-orb orb-one" />
+        <span className="ambient-orb orb-two" />
+        <span className="ambient-orb orb-three" />
+      </div>
 
-        <nav className="site-nav-links" aria-label="Landing sections">
-          <button type="button" className="nav-text-link" onClick={() => scrollToSection('sec-capabilities')}>
-            Capabilities
-          </button>
-          <button type="button" className="nav-text-link" onClick={() => scrollToSection('sec-access')}>
-            Access
-          </button>
-          <button type="button" className="nav-text-link" onClick={() => scrollToSection('sec-team')}>
-            Team
-          </button>
-          {onOpenAuthPage && (
-            <button type="button" className="nav-text-link" onClick={() => onOpenAuthPage('login')}>
-              Login / Sign Up
+      <div className="glass-container">
+        <header className="glass-nav">
+          <div className="brand-block" title="CogniVex">
+            <div className="brand-mark" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
+                <path d="M5 14L10 5L15 14" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M5 14H15" stroke="currentColor" strokeWidth="1.5" strokeOpacity="0.65" strokeLinecap="round" />
+                <circle cx="10" cy="5" r="2.2" fill="currentColor" />
+                <circle cx="5" cy="14" r="2.2" fill="currentColor" />
+                <circle cx="15" cy="14" r="2.2" fill="currentColor" />
+              </svg>
+            </div>
+            <span className="brand-title">CogniVex</span>
+          </div>
+
+          <nav className="glass-nav-links" aria-label="Primary navigation">
+            <button type="button" className="nav-glass-link" onClick={() => scrollToSection('sec-features')}>
+              Features
             </button>
-          )}
-          <span className={`status-pill ${health?.neo4j.connected ? 'ok' : 'bad'}`}>
-            <Database size={13} />
-            {health?.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
-          </span>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            onClick={onToggleTheme}
-          >
-            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
-        </nav>
-      </header>
+            <button type="button" className="nav-glass-link" onClick={() => scrollToSection('sec-team')}>
+              Team
+            </button>
+            <button type="button" className="nav-glass-link" onClick={() => setAuthDialogMode('login')}>
+              Login
+            </button>
+            <button type="button" className="nav-glass-link" onClick={() => setAuthDialogMode('register')}>
+              Sign Up
+            </button>
+          </nav>
 
-      <main>
-        <section className="site-hero wrap">
-          <div className="hero-grid">
-            <div className="hero-text-col">
-              <h1 className="site-h1">
-                Map your codebase
-                <br />
-                before you change it
-              </h1>
-              <p className="site-hero-lead">
-                Explore COBOL systems, SQL schemas, and polyglot services as an interactive Neo4j knowledge graph—with
-                blast-radius analysis and plain-English queries.
-              </p>
-              <div className="hero-actions">
-                <button
-                  type="button"
-                  className="site-cta-btn"
-                  onClick={() => (onOpenAuthPage ? onOpenAuthPage('login') : scrollToSection('sec-access'))}
-                >
-                  <span>Sign in to workspace</span>
-                  <ArrowDownRight size={16} />
-                </button>
-                {onOpenAuthPage && (
+          <div className="glass-nav-actions">
+            <span className={`status-pill ${health?.neo4j.connected ? 'ok' : 'bad'}`}>
+              <Database size={13} />
+              {health?.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
+            </span>
+            <button
+              type="button"
+              className="icon-btn glass-icon-btn"
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+              onClick={onToggleTheme}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+          </div>
+        </header>
+
+        <main className="glass-main">
+          <section className="glass-hero-centered">
+            <div className="hero-pill-note">
+              <span className="hero-pill-dot" aria-hidden="true" />
+              <span>Legacy code hides how things connect. We bring it into view.</span>
+            </div>
+
+            <h1 className="site-h1 site-h1-centered">
+              See Inside <span className="hero-accent-word">Legacy Systems</span>
+              <br />
+              Before You Change a Line.
+            </h1>
+
+            <p className="site-hero-lead site-hero-lead-centered">
+              Turn complex programs, databases, and repositories into one interactive map so you can trace
+              dependencies, spot hidden impact, and get answers in plain English.
+            </p>
+
+            <div className="hero-actions hero-actions-centered">
+              <button
+                type="button"
+                className="site-cta-btn glass-cta-primary"
+                onClick={() => setAuthDialogMode('login')}
+              >
+                <span>Login</span>
+                <ArrowRight size={16} className="btn-arrow-icon" />
+              </button>
+              <button
+                type="button"
+                className="glass-cta-secondary hero-secondary-btn"
+                onClick={() => setAuthDialogMode('register')}
+              >
+                <UserPlus size={14} /> Create account
+              </button>
+            </div>
+
+            <div className="glass-hero-stage">
+              <CodeMapPreview />
+            </div>
+          </section>
+
+          <section id="sec-features" className="features-split-stage">
+            <div className="features-spotlight-col">
+              <div className="section-head-plain">
+                <h2>What CogniVex does</h2>
+                <p>Built to help you read unfamiliar systems without digging through every file.</p>
+              </div>
+
+              <div key={activeFeature.id} className="feature-spotlight-card">
+                <div className="spotlight-top">
+                  <span className="feature-icon-wrap is-lit" aria-hidden="true">
+                    <ActiveFeatureIcon size={18} />
+                  </span>
+                  <span className="spotlight-badge">{activeFeature.badge}</span>
+                </div>
+                <h3>{activeFeature.title}</h3>
+                <p>{activeFeature.description}</p>
+                <div className="spotlight-example">{activeFeature.example}</div>
+              </div>
+            </div>
+
+            <div className="features-track-col" role="tablist" aria-label="CogniVex capabilities">
+              {KEY_FEATURES.map((feat) => {
+                const Icon = feat.icon;
+                const active = feat.id === activeFeatureId;
+                return (
                   <button
+                    key={feat.id}
                     type="button"
-                    className="btn-secondary-sm hero-secondary-btn"
-                    onClick={() => onOpenAuthPage('register')}
+                    role="tab"
+                    aria-selected={active}
+                    className={`feature-track-row ${active ? 'active' : ''}`}
+                    onMouseEnter={() => setActiveFeatureId(feat.id)}
+                    onFocus={() => setActiveFeatureId(feat.id)}
+                    onClick={() => setActiveFeatureId(feat.id)}
                   >
-                    <UserPlus size={14} /> Create account
+                    <span className="feature-icon-wrap" aria-hidden="true">
+                      <Icon size={17} />
+                    </span>
+                    <span className="feature-track-copy">
+                      <strong>{feat.title}</strong>
+                      <span>{feat.description}</span>
+                    </span>
                   </button>
-                )}
-              </div>
+                );
+              })}
             </div>
+          </section>
 
-            <div className="hero-stage-col">
-              <div className="hero-stage shutter-reveal">
-                <InteractiveGraphFragment />
-              </div>
+          <section id="sec-team" className="team-strip-band">
+            <div className="team-strip-head">
+              <h2>Team</h2>
+              <p>The four teammates behind CogniVex.</p>
             </div>
-          </div>
-        </section>
-
-        <section id="sec-capabilities" className="site-band wrap reveal-item">
-          <InteractiveCapabilityWorkbench />
-        </section>
-
-        <section id="sec-access" className="site-band-contrast">
-          <div className="wrap access-split">
-            <div className="roles-col reveal-item">
-              <h2>Access by role</h2>
-              <p className="roles-intro">
-                Every session runs through signed JWT role permissions and dedicated read-only or write Neo4j credentials.
-              </p>
-              <div className="role-list">
-                {ROLE_MATRIX.map((item) => (
-                  <div key={item.account} className="role-row reveal-item">
-                    <div className="role-row-meta">
-                      <strong>{item.role}</strong>
-                      <span className="role-account">{item.account}</span>
-                    </div>
-                    <p>{item.permissions}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <section className="signin-surface reveal-item" role="dialog" aria-labelledby="auth-modal-title">
-              <AuthPortal
-                demoViewerEnabled={demoViewerEnabled}
-                onAuthenticated={onAuthenticated}
-                onOpenDedicatedPage={onOpenAuthPage}
-              />
-            </section>
-          </div>
-        </section>
-
-        <section id="sec-team" className="site-team-band wrap">
-          <div className="team-editorial reveal-item">
-            <h2>Built by CogniVex</h2>
-            <div className="team-row-list">
+            <div className="team-pill-row">
               {TEAM_MEMBERS.map((m) => (
-                <div key={m.name} className="team-row-item reveal-item">
-                  <span className="team-person">{m.name}</span>
-                  <span className="team-role">{m.role}</span>
+                <div key={m.name} className="team-pill-item">
+                  <span className="team-avatar" aria-hidden="true">
+                    {m.initials}
+                  </span>
+                  <div className="team-meta">
+                    <span className="team-person">{m.name}</span>
+                    <span className="team-role">{m.role}</span>
+                  </div>
                 </div>
               ))}
             </div>
+          </section>
+        </main>
+
+        <footer className="glass-footer-strip">
+          <span>CogniVex</span>
+          <span>Visual code &amp; database explorer</span>
+        </footer>
+      </div>
+
+      {authDialogMode && (
+        <div className="auth-popup-backdrop" onClick={() => setAuthDialogMode(null)}>
+          <div
+            className="auth-popup-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="auth-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="auth-popup-head">
+              <div className="brand-block">
+                <span className="brand-title">CogniVex</span>
+              </div>
+              <button
+                type="button"
+                className="icon-btn glass-icon-btn"
+                aria-label="Close authentication popup"
+                onClick={() => setAuthDialogMode(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <AuthPortal
+              initialMode={authDialogMode}
+              demoViewerEnabled={demoViewerEnabled}
+              onAuthenticated={(user, welcomeNotice) => {
+                setAuthDialogMode(null);
+                onAuthenticated(user, welcomeNotice);
+              }}
+            />
           </div>
-        </section>
-      </main>
+        </div>
+      )}
     </div>
   );
 }
@@ -557,7 +792,7 @@ export function AboutTeamModal({ open, onClose }: AboutTeamModalProps) {
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
-        style={{ maxWidth: 880 }}
+        style={{ maxWidth: 820 }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="about-modal-title"

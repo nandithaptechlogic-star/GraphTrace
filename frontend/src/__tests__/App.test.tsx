@@ -603,6 +603,8 @@ describe('CogniVex App UI & State Regression Suite', () => {
     });
 
     render(<App />);
+    const loginBtns = await screen.findAllByRole('button', { name: /^Login$/i });
+    fireEvent.click(loginBtns[0]);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign In to CogniVex' })).toBeInTheDocument());
     expect(api.overview).not.toHaveBeenCalled();
 
@@ -698,6 +700,8 @@ describe('CogniVex App UI & State Regression Suite', () => {
     });
 
     render(<App />);
+    const loginBtns = await screen.findAllByRole('button', { name: /^Login$/i });
+    fireEvent.click(loginBtns[0]);
     const demoBtn = await screen.findByRole('button', { name: /Explore Read-Only \(Viewer Demo\)/i });
     fireEvent.click(demoBtn);
 

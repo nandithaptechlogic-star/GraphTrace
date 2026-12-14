@@ -165,6 +165,11 @@ def test_demo_viewer_endpoint_issues_strictly_read_only_token():
 def test_self_registration_captcha_verification_role_guard_and_login_by_gmail(monkeypatch):
     import app.api.auth as auth_api
     import app.auth.notifications as auth_notif
+    from app.config import get_settings
+
+    settings = get_settings()
+    for field in ("brevo_api_key", "brevo_sender_email", "smtp_host", "smtp_user", "smtp_password", "smtp_from"):
+        monkeypatch.setattr(settings, field, "")
 
     anon = TestClient(app)
     admin = authenticated_client(app, role="admin")
@@ -433,6 +438,8 @@ def test_otp_security_controls_brevo_delivery_and_storage(monkeypatch):
     from app.main import db_manager
 
     settings = get_settings()
+    for field in ("brevo_api_key", "brevo_sender_email", "smtp_host", "smtp_user", "smtp_password", "smtp_from"):
+        monkeypatch.setattr(settings, field, "")
     store: AuthStore = get_auth_store(settings)
     anon = TestClient(app)
     admin = authenticated_client(app, role="admin")

@@ -34,19 +34,19 @@ export const AUTH_ROLE_OPTIONS: Array<{
     role: 'viewer',
     title: 'Viewer',
     accountHint: 'explorer',
-    summary: 'Read graph layers, search & filter, impact trace, plain-English query, and PNG / SVG / JSON / CSV export.',
+    summary: 'View visual maps, see what changes affect, ask questions, and download diagrams.',
   },
   {
     role: 'operator',
     title: 'Operator',
     accountHint: 'ingestor',
-    summary: 'Everything in Viewer, plus GitHub repo, ZIP archive, local folder, COBOL, SQL DDL & MariaDB ingestion.',
+    summary: 'Everything in Viewer, plus uploading folders, ZIPs, GitHub links, and database schemas.',
   },
   {
     role: 'admin',
     title: 'Administrator',
     accountHint: 'admin',
-    summary: 'Full user & role lifecycle, token revocation, and Neo4j diagnostics. Self-signup requires an admin invite code.',
+    summary: 'Full workspace control, user access, and system checks (requires an admin invite code).',
   },
 ];
 
@@ -511,6 +511,13 @@ export function AuthPortal({
               </button>
             )}
           </form>
+
+          <p className="auth-switch-hint">
+            New here?{' '}
+            <button type="button" className="inline-link-btn" onClick={() => switchMode('register')}>
+              Create account
+            </button>
+          </p>
         </>
       ) : step === 'form' ? (
         <>
@@ -721,6 +728,13 @@ export function AuthPortal({
               <ShieldCheck size={14} /> {loading ? 'Sending Verification...' : 'Send Verification Code'}
             </button>
           </form>
+
+          <p className="auth-switch-hint">
+            Already have an account?{' '}
+            <button type="button" className="inline-link-btn" onClick={() => switchMode('login')}>
+              Login
+            </button>
+          </p>
         </>
       ) : (
         <>
