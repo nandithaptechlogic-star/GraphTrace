@@ -164,7 +164,7 @@ class GeminiProvider(AIProvider):
             payload["generationConfig"]["responseMimeType"] = "application/json"
         try:
             async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
-                resp = await client.post(url, params={"key": self.api_key}, json=payload)
+                resp = await client.post(url, headers={"x-goog-api-key": self.api_key}, json=payload)
                 resp.raise_for_status()
                 body = resp.json()
         except httpx.TimeoutException as exc:
