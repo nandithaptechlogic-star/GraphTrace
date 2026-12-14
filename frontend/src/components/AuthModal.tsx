@@ -71,7 +71,7 @@ export function AuthModal({
       onAuthenticated(res.user);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo viewer sign-in failed');
+      setError(err instanceof Error ? err.message : 'Demo operator sign-in failed');
     } finally {
       setLoading(false);
     }
@@ -169,7 +169,7 @@ export function AuthModal({
                 disabled={loading}
                 onClick={() => void handleDemoViewer()}
               >
-                <UserCheck size={14} /> Explore Read-Only (Viewer Demo)
+                <UserCheck size={14} /> Explore Workspace (Operator Demo)
               </button>
             )}
           </form>

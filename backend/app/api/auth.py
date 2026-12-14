@@ -356,26 +356,26 @@ def login(payload: LoginRequest, store: AuthStore = Depends(get_auth_store)):
 
 
 @router.post("/demo")
-def demo_viewer_login(
+def demo_operator_login(
     settings: Settings = Depends(get_settings),
     store: AuthStore = Depends(get_auth_store),
 ):
     if not settings.auth_demo_viewer_enabled:
-        raise HTTPException(status_code=403, detail="Read-only demo viewer login is disabled.")
-    user_rec = store.get_user("explorer")
-    if not user_rec or user_rec.get("disabled") or user_rec.get("role") != "viewer":
-        raise HTTPException(status_code=404, detail="Read-only demo viewer account is unavailable.")
-    viewer = AuthenticatedUser(
+        raise HTTPException(status_code=403, detail="Demo operator login is disabled.")
+    user_rec = store.get_user("ingestor")
+    if not user_rec or user_rec.get("disabled") or user_rec.get("role") != "operator":
+        raise HTTPException(status_code=404, detail="Demo operator account is unavailable.")
+    operator = AuthenticatedUser(
         username=user_rec["username"],
         display_name=user_rec["displayName"],
         role=user_rec["role"],
         allowed_projects=user_rec["allowedProjects"],
     )
     return {
-        "accessToken": store.issue_token(viewer),
+        "accessToken": store.issue_token(operator),
         "tokenType": "bearer",
         "expiresIn": store.settings.auth_token_ttl_sec,
-        "user": viewer.to_public_dict(),
+        "user": operator.to_public_dict(),
     }
 
 

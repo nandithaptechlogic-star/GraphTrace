@@ -201,7 +201,7 @@ export function AuthPortal({
       const res = await api.demoLogin();
       onAuthenticated(res.user, null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo viewer sign-in failed');
+      setError(err instanceof Error ? err.message : 'Demo operator sign-in failed');
     } finally {
       setLoading(false);
     }
@@ -507,7 +507,7 @@ export function AuthPortal({
                 disabled={loading}
                 onClick={() => void handleDemoViewer()}
               >
-                <UserCheck size={14} /> Explore Read-Only (Viewer Demo)
+                <UserCheck size={14} /> Explore Workspace (Operator Demo)
               </button>
             )}
           </form>

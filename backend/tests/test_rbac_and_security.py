@@ -150,15 +150,15 @@ def test_dedicated_neo4j_reader_rejects_database_writes():
             read_sess.run("CREATE (n:BlockedDirectBolt {id: 'blocked'}) RETURN n").consume()
 
 
-def test_demo_viewer_endpoint_issues_strictly_read_only_token():
+def test_demo_operator_endpoint_issues_operator_token():
     anon = TestClient(app)
     r = anon.post("/api/auth/demo")
     assert r.status_code == 200
     body = r.json()
-    assert body["user"]["role"] == "viewer"
+    assert body["user"]["role"] == "operator"
     hdr = {"Authorization": f"Bearer {body['accessToken']}"}
     assert anon.get("/api/graph/stats", headers=hdr).status_code == 200
-    assert anon.post("/api/ingest/samples", headers=hdr).status_code == 403
+    assert anon.delete("/api/ingest/project/NONEXISTENT_EMPTY_DEMO_CHK", headers=hdr).status_code == 200
     assert anon.get("/api/admin/users", headers=hdr).status_code == 403
 
 

@@ -677,7 +677,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     expect(screen.queryByTestId('graph-minimap')).not.toBeInTheDocument();
   });
 
-  it('supports read-only Explore Read-Only (Viewer Demo) sign-in when backend advertises demoViewerEnabled', async () => {
+  it('supports Explore Workspace (Operator Demo) sign-in when backend advertises demoViewerEnabled', async () => {
     localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
     vi.spyOn(api, 'health').mockResolvedValue({
       status: 'ok',
@@ -687,27 +687,28 @@ describe('CogniVex App UI & State Regression Suite', () => {
       neo4j: { connected: true, database: 'neo4j', uri_scheme: 'bolt' },
     });
     const demoSpy = vi.spyOn(api, 'demoLogin').mockResolvedValue({
-      accessToken: 'demo-viewer-jwt',
+      accessToken: 'demo-operator-jwt',
       tokenType: 'bearer',
       expiresIn: 3600,
       user: {
-        username: 'explorer',
-        displayName: 'Explorer (Viewer)',
-        role: 'viewer',
+        username: 'ingestor',
+        displayName: 'Pipeline Operator',
+        role: 'operator',
         allowedProjects: ['*'],
-        permissions: ['graph:read', 'ai:query', 'impact:read'],
+        permissions: ['graph:read', 'ai:query', 'impact:read', 'ingest:write', 'project:delete'],
       },
     });
 
     render(<App />);
     const loginBtns = await screen.findAllByRole('button', { name: /^Login$/i });
     fireEvent.click(loginBtns[0]);
-    const demoBtn = await screen.findByRole('button', { name: /Explore Read-Only \(Viewer Demo\)/i });
+    const demoBtn = await screen.findByRole('button', { name: /Explore Workspace \(Operator Demo\)/i });
     fireEvent.click(demoBtn);
 
     await waitFor(() => expect(demoSpy).toHaveBeenCalled());
     await waitFor(() => expect(api.overview).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: /Ingest Project/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Ingest Project/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Admin$/i })).not.toBeInTheDocument();
   });
 
   it('supports dedicated Login & Create Account page with 3 role options, CAPTCHA, terms, password match errors, and verification', async () => {
