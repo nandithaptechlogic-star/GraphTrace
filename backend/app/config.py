@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     app_env: str = "local"
     app_port: int = 8000
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    cors_origin_regex: str = ""
 
     neo4j_uri: str = "bolt://127.0.0.1:7687"
     neo4j_database: str = "neo4j"
@@ -81,7 +82,7 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> List[str]:
-        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        return [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def resolved_parser_jar(self) -> Path:
