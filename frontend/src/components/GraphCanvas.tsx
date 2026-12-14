@@ -213,7 +213,7 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
         'text-halign': 'center',
         'text-margin-y': -6,
         'text-wrap': 'ellipsis',
-        'text-max-width': '220px',
+        'text-max-width': '280px',
         'min-zoomed-font-size': 4,
         'text-outline-width': 0,
         'text-background-color': isDark ? '#0f172a' : '#ffffff',
