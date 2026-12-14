@@ -115,7 +115,7 @@ export function SidebarControls({
         {onSystemFilterChange && availableSystems.length > 0 && (
           <>
             <label className="field-label" style={{ marginTop: 10 }}>
-              Project
+              Focus Project
             </label>
             <select
               aria-label="Filter by project"

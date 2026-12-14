@@ -415,7 +415,7 @@ function CodeMapPreview() {
           <span />
           <span />
         </div>
-        <span className="gd-window-path">cognivex / live-preview</span>
+        <span className="gd-window-path">cognivex / sample-preview</span>
         <div className="gd-toggle-group" role="tablist" aria-label="Diagram display mode">
           <button
             type="button"
@@ -602,9 +602,12 @@ export function LandingPage({
           </nav>
 
           <div className="glass-nav-actions">
-            <span className={`status-pill ${health?.neo4j.connected ? 'ok' : 'bad'}`}>
+            <span
+              className={`status-pill ${health === null ? '' : health.neo4j.connected ? 'ok' : 'bad'}`}
+              title={health === null ? 'Waking backend service...' : undefined}
+            >
               <Database size={13} />
-              {health?.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
+              {health === null ? 'Waking backend...' : health.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
             </span>
             <button
               type="button"

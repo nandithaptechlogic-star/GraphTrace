@@ -434,7 +434,11 @@ export function RightInspector({
               >
                 <textarea
                   rows={3}
-                  placeholder={`Ask about the graph (${dynamicPrompts[0]})`}
+                  placeholder={
+                    dynamicPrompts[0]
+                      ? `Ask about the graph (${dynamicPrompts[0]})`
+                      : 'Ask about any file, class, table, or dependency...'
+                  }
                   value={aiQuestion}
                   onChange={(e) => onAiQuestionChange(e.target.value)}
                 />

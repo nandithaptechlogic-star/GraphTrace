@@ -301,35 +301,34 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const bootstrapSession = async () => {
-      try {
-        const h = await api.health();
-        if (!cancelled) setHealth(h);
-      } catch {
-        // Ignore transient health errors; metadata refresh will surface error
-      }
       const token = getAuthToken();
       if (!token) {
-        if (!cancelled) {
-          setCurrentUser(null);
-          setAuthReady(true);
-          setAuthModalOpen(true);
+        setCurrentUser(null);
+        setAuthReady(true);
+        setAuthModalOpen(true);
+        try {
+          const h = await api.health();
+          if (!cancelled) setHealth(h);
+        } catch {
+          // Background wake check; ignore transient errors on initial load
         }
         return;
       }
-      try {
-        const me = await api.me();
-        if (!cancelled) {
-          setCurrentUser(me.user);
-          setAuthModalOpen(false);
-          setAuthReady(true);
-        }
-      } catch {
+
+      const [healthRes, meRes] = await Promise.allSettled([api.health(), api.me()]);
+      if (cancelled) return;
+      if (healthRes.status === 'fulfilled') {
+        setHealth(healthRes.value);
+      }
+      if (meRes.status === 'fulfilled') {
+        setCurrentUser(meRes.value.user);
+        setAuthModalOpen(false);
+        setAuthReady(true);
+      } else {
         setAuthToken(null);
-        if (!cancelled) {
-          setCurrentUser(null);
-          setAuthReady(true);
-          setAuthModalOpen(true);
-        }
+        setCurrentUser(null);
+        setAuthReady(true);
+        setAuthModalOpen(true);
       }
     };
     void bootstrapSession();
@@ -701,7 +700,7 @@ export default function App() {
           health={health}
           theme={theme}
           initialMode={unauthView}
-          demoViewerEnabled={Boolean(health?.demoViewerEnabled)}
+          demoViewerEnabled={health?.demoViewerEnabled ?? true}
           onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
           onBackToOverview={() => navigateUnauthView('landing')}
           onAuthenticated={handleSignedIn}
@@ -714,7 +713,7 @@ export default function App() {
         health={health}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-        demoViewerEnabled={Boolean(health?.demoViewerEnabled)}
+        demoViewerEnabled={health?.demoViewerEnabled ?? true}
         onAuthenticated={handleSignedIn}
         onOpenAuthPage={(mode) => navigateUnauthView(mode)}
       />
@@ -785,19 +784,21 @@ export default function App() {
           </button>
           <button
             type="button"
-            className={`status-pill ${health?.neo4j.connected ? 'ok' : 'bad'}`}
+            className={`status-pill ${health === null ? '' : health.neo4j.connected ? 'ok' : 'bad'}`}
             style={{ cursor: canAdmin ? 'pointer' : 'default' }}
             onClick={() => {
               if (canAdmin) void openNeo4jModal();
             }}
             title={
-              canAdmin
-                ? 'Inspect live Neo4j connection & schema'
-                : 'Neo4j health status (Administrator role required for schema diagnostics)'
+              health === null
+                ? 'Waking backend service...'
+                : canAdmin
+                  ? 'Inspect live Neo4j connection & schema'
+                  : 'Neo4j health status (Administrator role required for schema diagnostics)'
             }
           >
             <Database size={13} />
-            {health?.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
+            {health === null ? 'Waking backend...' : health.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
           </button>
           {canIngest && (
             <button type="button" className="btn-secondary-sm" onClick={() => setIngestOpen(true)}>
@@ -971,7 +972,7 @@ export default function App() {
             truncated={truncated}
           />
 
-          {!graphLoading && stats?.isEmpty && (
+          {!graphLoading && stats?.isEmpty && !inspectorOpen && (
             <div className="empty-overlay">
               <div className="empty-card">
                 <h3>Knowledge Graph Is Empty</h3>
