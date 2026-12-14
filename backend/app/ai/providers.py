@@ -58,7 +58,8 @@ class OllamaProvider(AIProvider):
                 "system": system_prompt,
                 "prompt": user_prompt,
                 "stream": False,
-                "options": {"temperature": 0.1},
+                "keep_alive": "10m",
+                "options": {"temperature": 0.1, "num_predict": 220, "num_ctx": 2048},
             }
         )
         text = (data.get("response") or "").strip()
@@ -73,8 +74,9 @@ class OllamaProvider(AIProvider):
                 "system": system_prompt,
                 "prompt": user_prompt,
                 "stream": False,
+                "keep_alive": "10m",
                 "format": "json",
-                "options": {"temperature": 0.0},
+                "options": {"temperature": 0.0, "num_predict": 96, "num_ctx": 1536},
             }
         )
         raw = (data.get("response") or "").strip()

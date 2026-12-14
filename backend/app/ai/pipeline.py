@@ -1029,6 +1029,35 @@ async def run_nl_query(
     intent, tokens = _detect_intent_and_tokens(cleaned)
     intent, tokens = await _hybrid_plan_intent(ai, cleaned, intent, tokens)
 
+    # Resolve project/system names mentioned in the question so "overview of AEGIS_NODE" routes to landscape_overview
+    if tokens:
+        try:
+            sys_rows = db.run_read(
+                "MATCH (s:System) RETURN DISTINCT toUpper(coalesce(s.projectName, '')) AS p, toUpper(coalesce(s.name, '')) AS n"
+            )
+            known_projects = {
+                str(val).strip()
+                for row in sys_rows
+                for val in (row.get("p"), row.get("n"))
+                if val and str(val).strip()
+            }
+        except Exception:
+            known_projects = set()
+        if known_projects:
+            matched_proj = [t for t in tokens if t in known_projects]
+            if matched_proj:
+                if proj is None:
+                    proj = matched_proj[0]
+                non_proj = [t for t in tokens if t not in known_projects]
+                if not non_proj and (
+                    intent == "program_summary"
+                    or bool(re.search(r"\b(overview|landscape|architecture|structure|summarize|summary|explain|describe)\b", cleaned.lower()))
+                ):
+                    intent = "landscape_overview"
+                    tokens = []
+                elif intent in ("api_endpoints", "database_schema", "business_rules", "copybook_usage", "landscape_overview"):
+                    tokens = non_proj
+
     if intent == "unsupported":
         return {
             "question": cleaned,
@@ -1150,19 +1179,20 @@ async def run_nl_query(
         warning = "AI_PROVIDER is set to 'none'; displaying deterministic graph-grounded explanation."
     else:
         system_prompt = (
-            "You are CogniVex, an enterprise COBOL knowledge graph analyst. "
+            "You are CogniVex, an enterprise knowledge graph analyst. "
             "Answer the user's question in clear plain-English sentences or concise bullet points using ONLY the facts in EVIDENCE. "
             "Do NOT output JSON, YAML, or code blocks. "
-            "Never invent programs, variables, rules, file names, or line numbers. "
+            "Never invent programs, modules, variables, rules, file names, or line numbers. "
             "Do not claim static dependencies guarantee runtime failures. "
             "Cite source files and line numbers when present in EVIDENCE."
         )
+        synth_limit = 12 if ai.name.startswith("ollama:") else 25
         compact_ev = [
             {k: v for k, v in row.items() if v is not None}
-            for row in evidence_rows[:25]
+            for row in evidence_rows[:synth_limit]
         ]
-        if len(evidence_rows) > 25:
-            warning = f"Evidence summary passed top 25 of {len(evidence_rows)} retrieved Neo4j rows to the AI synthesizer."
+        if len(evidence_rows) > synth_limit:
+            warning = f"Evidence summary passed top {synth_limit} of {len(evidence_rows)} retrieved Neo4j rows to the AI synthesizer."
         user_prompt = (
             f"QUESTION: {cleaned}\n"
             f"APPROVED_TEMPLATE: {template_name}\n"

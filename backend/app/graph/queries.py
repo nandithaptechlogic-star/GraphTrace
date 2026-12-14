@@ -466,6 +466,7 @@ def get_group_clusters(
     system_id: Optional[str] = None,
     node_types: Optional[List[str]] = None,
     rel_types: Optional[List[str]] = None,
+    include_subgraph: bool = True,
 ) -> Dict[str, Any]:
     """Compute server-side cluster summaries & cross-cluster edges across all Neo4j pages."""
     gb = group_by.strip().lower()
@@ -476,7 +477,7 @@ def get_group_clusters(
     safe_offset = max(0, offset)
     sys_filter = system_id.strip().upper() if system_id and system_id.strip() else None
     nt_filter, rt_filter = _normalize_filter_types(node_types, rel_types)
-    cache_key = ("groups", gb, capped, safe_offset, sys_filter, tuple(nt_filter), tuple(rt_filter))
+    cache_key = ("groups", gb, capped, safe_offset, sys_filter, tuple(nt_filter), tuple(rt_filter), bool(include_subgraph))
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -545,24 +546,25 @@ def get_group_clusters(
                 "sampleTypes": r.get("sampleTypes") or [],
             }
         )
-        cluster_nodes.append(
-            {
-                "id": gid,
-                "label": f"{key} ({node_count})",
-                "nodeType": "System" if gb == "system" else "Program",
-                "properties": {
-                    "clusterKey": key,
-                    "groupBy": gb,
-                    "nodeCount": node_count,
-                    "programCount": prog_count,
-                    "systemName": sys_name,
-                    **({"programId": key} if gb == "program" else {}),
-                },
-            }
-        )
+        if include_subgraph:
+            cluster_nodes.append(
+                {
+                    "id": gid,
+                    "label": f"{key} ({node_count})",
+                    "nodeType": "System" if gb == "system" else "Program",
+                    "properties": {
+                        "clusterKey": key,
+                        "groupBy": gb,
+                        "nodeCount": node_count,
+                        "programCount": prog_count,
+                        "systemName": sys_name,
+                        **({"programId": key} if gb == "program" else {}),
+                    },
+                }
+            )
 
     cluster_edges = []
-    if keys:
+    if include_subgraph and keys:
         if gb == "system":
             edge_rows = db.run_read(
                 """

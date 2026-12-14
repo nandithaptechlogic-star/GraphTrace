@@ -93,3 +93,58 @@ def test_gemini_and_openai_providers_validation_and_http_handling(monkeypatch):
         OpenAICompatibleProvider("https://api.openai.com/v1", "fake-key", "gpt-4o-mini", 5.0).generate_json("sys", "usr")
     )
     assert o_res["intent"] == "landscape_overview"
+
+
+def test_project_overview_routes_to_landscape_without_false_ambiguity():
+    class _FakeNode(dict):
+        def __init__(self, nid: str, labels_set: set[str], props: dict) -> None:
+            super().__init__(props)
+            self.id = nid
+            self.element_id = nid
+            self.labels = labels_set
+
+    sys_node = _FakeNode(
+        "sys:AEGIS_NODE",
+        {"System"},
+        {"id": "sys:AEGIS_NODE", "name": "AEGIS_NODE", "nodeType": "System", "projectName": "AEGIS_NODE"},
+    )
+    mod_node = _FakeNode(
+        "mod:AEGIS_NODE:main",
+        {"Module"},
+        {
+            "id": "mod:AEGIS_NODE:main",
+            "name": "aegis_server.app.main",
+            "nodeType": "Module",
+            "projectName": "AEGIS_NODE",
+            "sourceFile": "aegis_node/aegis_server/app/main.py",
+            "startLine": 1,
+        },
+    )
+
+    class _FakeRel:
+        type = "CONTAINS"
+
+        def get(self, key, default=None):
+            return None
+
+    class _StubDB:
+        def run_read(self, cypher, params=None):
+            if "MATCH (s:System) RETURN DISTINCT" in cypher:
+                return [{"p": "AEGIS_NODE", "n": "AEGIS_NODE"}]
+            if "MATCH (s:System)-[r1:CONTAINS_PROGRAM|CONTAINS]->(p)" in cypher:
+                assert (params or {}).get("proj") == "AEGIS_NODE"
+                return [{"s": sys_node, "r1": _FakeRel(), "p": mod_node, "r2": None, "t": None}]
+            raise AssertionError(f"Unexpected cypher query: {cypher}")
+
+    res = asyncio.run(
+        run_nl_query(
+            "Give an overview of AEGIS_NODE",
+            db=_StubDB(),  # type: ignore[arg-type]
+            settings=get_settings(),
+            provider=_FakePlannerProvider({}, text_reply="AEGIS_NODE contains aegis_server.app.main."),
+        )
+    )
+    assert res["status"] == "ok"
+    assert res["intent"] == "landscape_overview"
+    assert res["approvedTemplate"] == "LANDSCAPE_OVERVIEW"
+    assert "aegis_server.app.main" in res["answer"]

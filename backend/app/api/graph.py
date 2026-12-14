@@ -85,6 +85,7 @@ def graph_groups(
     system_id: Optional[str] = Query(default=None),
     node_types: Optional[List[str]] = Query(default=None),
     rel_types: Optional[List[str]] = Query(default=None),
+    include_subgraph: bool = Query(default=True),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
@@ -98,6 +99,7 @@ def graph_groups(
             system_id=system_id,
             node_types=node_types,
             rel_types=rel_types,
+            include_subgraph=include_subgraph,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

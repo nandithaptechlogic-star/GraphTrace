@@ -148,9 +148,11 @@ export const api = {
     systemId?: string | null,
     nodeTypes?: string[],
     relTypes?: string[],
+    includeSubgraph = true,
   ) => {
     const params = new URLSearchParams({ group_by: groupBy, limit: String(limit), offset: String(offset) });
     if (systemId) params.set('system_id', systemId);
+    if (!includeSubgraph) params.set('include_subgraph', 'false');
     nodeTypes?.forEach((t) => params.append('node_types', t));
     relTypes?.forEach((r) => params.append('rel_types', r));
     return requestJson<GroupClustersResponse>(`/api/graph/groups?${params.toString()}`);

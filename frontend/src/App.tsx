@@ -357,7 +357,7 @@ export default function App() {
     }
     let cancelled = false;
     void api
-      .groups(groupMode, 80, 0, systemFilter || undefined, nodeTypesParam, relTypesParam)
+      .groups(groupMode, 80, 0, systemFilter || undefined, nodeTypesParam, relTypesParam, false)
       .then((res) => {
         if (!cancelled) {
           setServerGroups(res.groups);
