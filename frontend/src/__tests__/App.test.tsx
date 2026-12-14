@@ -14,6 +14,7 @@ import type {
 
 const cyHandlers: Record<string, ((evt: { target: { id: () => string } }) => void)[]> = {};
 let mockZoomLevel = 1;
+let lastAddedElements: Array<{ data?: Record<string, unknown> }> = [];
 
 const mockCyNodes: Array<{
   id: () => string;
@@ -91,7 +92,9 @@ vi.mock('cytoscape', () => {
     height: () => 600,
     batch: (cb: () => void) => cb(),
     elements: () => ({ remove: vi.fn() }),
-    add: vi.fn(),
+    add: vi.fn((els: Array<{ data?: Record<string, unknown> }>) => {
+      lastAddedElements = Array.isArray(els) ? els : [];
+    }),
     layout: () => ({ run: vi.fn() }),
     style: () => ({ update: vi.fn() }),
     nodes: (selector?: string) =>
@@ -1118,5 +1121,79 @@ describe('CogniVex App UI & State Regression Suite', () => {
     await waitFor(() => expect(submitZipSpy).toHaveBeenCalledWith(zipArchive, undefined, undefined));
     expect(await screen.findByTestId('ingest-pipeline-view')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /Explore Graph/i })).toBeInTheDocument();
+  });
+
+  it('groups polyglot modules and functions cleanly into tinted compound containers for Group by Unit / Module', async () => {
+    lastAddedElements = [];
+    const modA: GraphNode = {
+      id: 'mod:APP:app/api/articles.py',
+      label: 'articles.py',
+      nodeType: 'Module',
+      properties: { projectName: 'APP', systemName: 'APP', sourceFile: 'app/api/articles.py' },
+    };
+    const modB: GraphNode = {
+      id: 'mod:APP:app/api/users.py',
+      label: 'users.py',
+      nodeType: 'Module',
+      properties: { projectName: 'APP', systemName: 'APP', sourceFile: 'app/api/users.py' },
+    };
+    const fnA: GraphNode = {
+      id: 'fn:APP:create_article',
+      label: 'create_article',
+      nodeType: 'Function',
+      properties: { projectName: 'APP', systemName: 'APP', moduleName: 'APP.app.api.articles' },
+    };
+    const fnB: GraphNode = {
+      id: 'fn:APP:list_articles',
+      label: 'list_articles',
+      nodeType: 'Function',
+      properties: { projectName: 'APP', systemName: 'APP', moduleName: 'APP.app.api.articles' },
+    };
+
+    vi.spyOn(api, 'overview').mockResolvedValue({
+      nodes: [modA, modB, fnA, fnB],
+      edges: [],
+      truncated: false,
+      hasMore: false,
+      offset: 0,
+      limit: 140,
+    });
+    vi.spyOn(api, 'groups').mockResolvedValue({
+      groupBy: 'program',
+      offset: 0,
+      limit: 80,
+      hasMore: false,
+      nextOffset: null,
+      groups: [
+        {
+          id: 'cluster:program:APP.APP.API.ARTICLES',
+          key: 'APP.APP.API.ARTICLES',
+          label: 'APP.APP.API.ARTICLES (2)',
+          groupBy: 'program',
+          nodeCount: 2,
+          programCount: 1,
+          unitCount: 2,
+          systemName: 'APP',
+          sampleTypes: ['Function'],
+        },
+      ],
+      clusterSubgraph: { nodes: [], edges: [], truncated: false },
+    });
+
+    render(<App />);
+    await waitFor(() => expect(api.overview).toHaveBeenCalled());
+
+    const groupSelect = screen.getByLabelText('Group nodes');
+    fireEvent.change(groupSelect, { target: { value: 'program' } });
+
+    await waitFor(() => {
+      const parentNodes = lastAddedElements.filter((el) => String(el.data?.id ?? '').startsWith('group:prog:'));
+      expect(parentNodes.length).toBeGreaterThanOrEqual(2);
+      const fnNode = lastAddedElements.find((el) => el.data?.id === fnA.id);
+      const modNode = lastAddedElements.find((el) => el.data?.id === modA.id);
+      expect(fnNode?.data?.parent).toBe('group:prog:APP.APP.API.ARTICLES');
+      expect(modNode?.data?.parent).toBe('group:prog:DIR:APP/API');
+      expect(screen.getByTestId('server-clusters-bar')).toHaveTextContent('APP.API.ARTICLES (2)');
+    });
   });
 });

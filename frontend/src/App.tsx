@@ -876,7 +876,7 @@ export default function App() {
           theme={theme}
         />
 
-        <main className="center-stage">
+        <main className={`center-stage${groupMode !== 'none' && serverGroups.length > 0 ? ' has-cluster-strip' : ''}`}>
           <GraphCanvas
             nodes={visibleNodes}
             edges={visibleEdges}

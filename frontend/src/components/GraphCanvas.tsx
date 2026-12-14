@@ -84,26 +84,95 @@ function formatNodeDisplayLabel(rawLabel: string): string {
   return compact.length > 18 ? `${compact.slice(0, 16)}..` : compact;
 }
 
+function resolveGroupStyle(key: string, isDark: boolean): { bg: string; border: string; text: string } {
+  const palette = isDark
+    ? [
+        { bg: '#6366f1', border: '#818cf8', text: '#e0e7ff' },
+        { bg: '#14b8a6', border: '#2dd4bf', text: '#ccfbf1' },
+        { bg: '#8b5cf6', border: '#a78bfa', text: '#ede9fe' },
+        { bg: '#0ea5e9', border: '#38bdf8', text: '#e0f2fe' },
+        { bg: '#f59e0b', border: '#fbbf24', text: '#fef3c7' },
+        { bg: '#10b981', border: '#34d399', text: '#d1fae5' },
+      ]
+    : [
+        { bg: '#4f46e5', border: '#6366f1', text: '#312e81' },
+        { bg: '#0d9488', border: '#14b8a6', text: '#134e4a' },
+        { bg: '#7c3aed', border: '#8b5cf6', text: '#4c1d95' },
+        { bg: '#0284c7', border: '#0ea5e9', text: '#0c4a6e' },
+        { bg: '#d97706', border: '#f59e0b', text: '#78350f' },
+        { bg: '#059669', border: '#10b981', text: '#064e3b' },
+      ];
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return palette[hash % palette.length];
+}
+
+function resolveGroupKeyAndLabel(
+  node: GraphNode,
+  groupMode: GroupMode,
+): { key: string; display: string } | null {
+  if (groupMode === 'none') return null;
+  const props = node.properties ?? {};
+  const str = (val: unknown) => (typeof val === 'string' && val.trim() ? val.trim() : '');
+
+  if (groupMode === 'system') {
+    if (node.nodeType === 'System' || node.nodeType === 'Enterprise') return null;
+    const rawSys = str(props.projectName) || str(props.systemName) || str(props.system);
+    if (!rawSys) return null;
+    return { key: rawSys.toUpperCase(), display: rawSys };
+  }
+
+  // groupMode === 'program' ("Group by Unit / Module")
+  const sysPrefix = str(props.projectName) || str(props.systemName);
+  const stripSysPrefix = (raw: string) => {
+    const clean =
+      sysPrefix && raw.toUpperCase().startsWith(`${sysPrefix.toUpperCase()}.`)
+        ? raw.slice(sysPrefix.length + 1)
+        : raw;
+    const parts = clean.split('.').filter(Boolean);
+    return parts.length > 3 ? parts.slice(-3).join('.') : clean;
+  };
+
+  const progId = str(props.programId);
+  if (progId && node.nodeType !== 'Program') {
+    return { key: progId.toUpperCase(), display: stripSysPrefix(progId) };
+  }
+
+  const modName = str(props.moduleName);
+  if (modName && node.nodeType !== 'Module') {
+    return { key: modName.toUpperCase(), display: stripSysPrefix(modName) };
+  }
+
+  const qualTbl = str(props.qualifiedTable) || str(props.tableName);
+  if (qualTbl && node.nodeType !== 'Table') {
+    return { key: qualTbl.toUpperCase(), display: qualTbl };
+  }
+
+  // Group top-level Module / Program / Table nodes by source folder or schema
+  const srcFile = str(props.sourceFile).replace(/\\/g, '/');
+  if (srcFile.includes('/')) {
+    const parts = srcFile.split('/').filter(Boolean);
+    if (parts.length >= 2) {
+      const folderPath = parts.slice(0, Math.min(2, parts.length - 1)).join('/');
+      return { key: `DIR:${folderPath.toUpperCase()}`, display: folderPath };
+    }
+  }
+  const schema = str(props.schemaName);
+  if (schema) {
+    return { key: schema.toUpperCase(), display: schema };
+  }
+  const sysFallback = str(props.systemName) || str(props.projectName);
+  if (sysFallback && node.nodeType !== 'System') {
+    return { key: sysFallback.toUpperCase(), display: sysFallback };
+  }
+  return null;
+}
+
 function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
   const isDark = theme === 'dark';
   return [
-    {
-      selector: ':parent',
-      style: {
-        'background-color': isDark ? '#172033' : '#eceef4',
-        'background-opacity': isDark ? 0.65 : 0.6,
-        'border-color': isDark ? '#475569' : '#94a3b8',
-        'border-width': 1.5,
-        'border-style': 'dashed',
-        'text-valign': 'top',
-        'text-halign': 'center',
-        'font-size': '11px',
-        'font-weight': 700,
-        color: isDark ? '#e2e8f0' : '#334155',
-        padding: '18px',
-        shape: 'round-rectangle',
-      },
-    },
     {
       selector: 'node',
       style: {
@@ -129,6 +198,37 @@ function buildCytoscapeStyles(theme: ThemeMode): cytoscape.StylesheetJson {
         shape: 'data(shape)' as unknown as cytoscape.Css.NodeShape,
         'transition-property': 'border-width, border-color, opacity',
         'transition-duration': 150,
+      },
+    },
+    {
+      selector: ':parent',
+      style: {
+        'background-color': 'data(groupBg)',
+        'background-opacity': isDark ? 0.08 : 0.055,
+        'border-color': 'data(groupBorder)',
+        'border-width': 1.25,
+        'border-opacity': isDark ? 0.48 : 0.4,
+        'border-style': 'solid',
+        'text-valign': 'top',
+        'text-halign': 'center',
+        'text-margin-y': -6,
+        'text-wrap': 'ellipsis',
+        'text-max-width': '220px',
+        'min-zoomed-font-size': 4,
+        'text-outline-width': 0,
+        'text-background-color': isDark ? '#0f172a' : '#ffffff',
+        'text-background-opacity': 0.96,
+        'text-background-shape': 'roundrectangle',
+        'text-background-padding': '4px',
+        'text-border-color': 'data(groupBorder)',
+        'text-border-width': 1,
+        'text-border-opacity': 0.55,
+        'font-size': '10px',
+        'font-family': "'IBM Plex Sans', system-ui, sans-serif",
+        'font-weight': 600,
+        color: 'data(groupText)',
+        padding: '30px',
+        shape: 'round-rectangle',
       },
     },
     {
@@ -304,6 +404,8 @@ export function GraphCanvas({
   const onSelectRef = useRef(onSelectNode);
   const onClearRef = useRef(onClearSelection);
   const onExpandRef = useRef(onExpandNode);
+  const onSelectClusterRef = useRef(onSelectCluster);
+  const activeClusterKeyRef = useRef(activeClusterKey);
   const edgesMapRef = useRef<Map<string, GraphEdge>>(new Map());
   const nodesMapRef = useRef<Map<string, GraphNode>>(new Map());
   const topologySigRef = useRef<string>('');
@@ -311,6 +413,8 @@ export function GraphCanvas({
   onSelectRef.current = onSelectNode;
   onClearRef.current = onClearSelection;
   onExpandRef.current = onExpandNode;
+  onSelectClusterRef.current = onSelectCluster;
+  activeClusterKeyRef.current = activeClusterKey;
 
   const [zoomPercent, setZoomPercent] = useState(100);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
@@ -462,10 +566,15 @@ export function GraphCanvas({
 
     cy.on('tap', 'node', (evt) => {
       const id = evt.target.id();
-      if (!id.startsWith('group:')) {
-        setSelectedEdge(null);
-        onSelectRef.current(id);
+      if (id.startsWith('group:')) {
+        const gKey = String(evt.target.data?.('groupKey') ?? '');
+        if (gKey && onSelectClusterRef.current) {
+          onSelectClusterRef.current(activeClusterKeyRef.current === gKey ? '' : gKey);
+        }
+        return;
       }
+      setSelectedEdge(null);
+      onSelectRef.current(id);
     });
 
     cy.on('tap', 'edge', (evt) => {
@@ -483,7 +592,16 @@ export function GraphCanvas({
 
     cy.on('mouseover', 'node', (evt) => {
       const id = evt.target.id();
-      if (id.startsWith('group:')) return;
+      if (id.startsWith('group:')) {
+        const lbl = String(evt.target.data?.('label') ?? id);
+        setHoveredInfo({
+          title: lbl,
+          badge: id.startsWith('group:sys:') ? 'Project Group' : 'Module Group',
+          color: String(evt.target.data?.('groupBorder') ?? '#6366f1'),
+          hint: 'Click container to filter or toggle scope',
+        });
+        return;
+      }
       const n = nodesMapRef.current.get(id);
       if (!n) return;
       const src = n.properties?.sourceFile ? String(n.properties.sourceFile) : '';
@@ -549,45 +667,52 @@ export function GraphCanvas({
     if (!cy) return;
 
     const palette = themeRef.current === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+    const isDarkTheme = themeRef.current === 'dark';
     const hasImpact = upstreamIds.size > 0 || downstreamIds.size > 0;
 
     const groupContainers = new Map<string, ElementDefinition>();
-    const groupLoadedCounts = new Map<string, number>();
     const groupTotals = new Map<string, number>();
     for (const g of serverGroups) {
       groupTotals.set(g.key.toUpperCase(), g.nodeCount);
     }
-    const nodeParents = new Map<string, string>();
+    const rawAssignments = new Map<string, { gid: string; key: string; display: string }>();
+    const groupMemberCounts = new Map<string, number>();
     if (groupMode !== 'none' && !clusterMapActive) {
       for (const n of nodes) {
         if (n.id.startsWith('cluster:')) continue;
-        const sysProp =
-          typeof n.properties.systemName === 'string'
-            ? n.properties.systemName
-            : typeof n.properties.system === 'string'
-              ? n.properties.system
-              : '';
-        if (groupMode === 'system' && sysProp && n.nodeType !== 'System') {
-          const sysKey = sysProp.toUpperCase();
-          const gid = `group:sys:${sysKey}`;
-          nodeParents.set(n.id, gid);
-          const cnt = (groupLoadedCounts.get(gid) ?? 0) + 1;
-          groupLoadedCounts.set(gid, cnt);
-          const dbTotal = groupTotals.get(sysKey);
-          const suffix = dbTotal && dbTotal > cnt ? ` (${cnt}/${dbTotal} total)` : ` (${cnt})`;
-          groupContainers.set(gid, { data: { id: gid, label: `System: ${sysKey}${suffix}` } });
-        } else if (groupMode === 'program' && typeof n.properties.programId === 'string' && n.nodeType !== 'Program') {
-          const progKey = n.properties.programId.toUpperCase();
-          const gid = `group:prog:${progKey}`;
-          nodeParents.set(n.id, gid);
-          const cnt = (groupLoadedCounts.get(gid) ?? 0) + 1;
-          groupLoadedCounts.set(gid, cnt);
-          const dbTotal = groupTotals.get(progKey);
-          const suffix = dbTotal && dbTotal > cnt ? ` (${cnt}/${dbTotal} total)` : ` (${cnt})`;
-          groupContainers.set(gid, { data: { id: gid, label: `Program: ${progKey}${suffix}` } });
-        }
+        const resolved = resolveGroupKeyAndLabel(n, groupMode);
+        if (!resolved) continue;
+        const prefix = groupMode === 'system' ? 'group:sys:' : 'group:prog:';
+        const gid = `${prefix}${resolved.key}`;
+        rawAssignments.set(n.id, { gid, key: resolved.key, display: resolved.display });
+        groupMemberCounts.set(gid, (groupMemberCounts.get(gid) ?? 0) + 1);
       }
     }
+
+    const nodeParents = new Map<string, string>();
+    rawAssignments.forEach(({ gid, key, display }, nodeId) => {
+      const cnt = groupMemberCounts.get(gid) ?? 0;
+      const dbTotal = groupTotals.get(key);
+      // Avoid noisy single-node boxes when grouping by Unit / Module
+      if (groupMode === 'program' && cnt < 2) {
+        return;
+      }
+      nodeParents.set(nodeId, gid);
+      if (!groupContainers.has(gid)) {
+        const tint = resolveGroupStyle(key, isDarkTheme);
+        const countLabel = dbTotal && dbTotal > cnt ? `${cnt}/${dbTotal}` : `${cnt}`;
+        groupContainers.set(gid, {
+          data: {
+            id: gid,
+            groupKey: key,
+            label: `${display} (${countLabel})`,
+            groupBg: tint.bg,
+            groupBorder: tint.border,
+            groupText: tint.text,
+          },
+        });
+      }
+    });
 
     const elements: ElementDefinition[] = [
       ...Array.from(groupContainers.values()),
@@ -669,7 +794,7 @@ export function GraphCanvas({
 
       const effectiveLayout =
         groupMode !== 'none' && layoutMode === 'dagre'
-          ? 'concentric'
+          ? 'fcose'
           : nodes.length > 45 && layoutMode === 'dagre'
             ? 'fcose'
             : layoutMode;
@@ -682,16 +807,19 @@ export function GraphCanvas({
                 quality: 'default',
                 randomize: !isLayoutOnlySwitch,
                 fit: true,
-                nodeRepulsion: 22000,
-                idealEdgeLength: 118,
-                nodeSeparation: 110,
-                edgeElasticity: 0.4,
+                nodeRepulsion: groupMode !== 'none' ? 11000 : 22000,
+                idealEdgeLength: groupMode !== 'none' ? 78 : 118,
+                nodeSeparation: groupMode !== 'none' ? 76 : 110,
+                edgeElasticity: groupMode !== 'none' ? 0.25 : 0.4,
+                nestingFactor: groupMode !== 'none' ? 0.1 : 0.1,
+                gravity: groupMode !== 'none' ? 0.35 : 0.22,
+                gravityCompound: 2.2,
+                gravityRangeCompound: 1.8,
                 numIter: 2500,
                 tile: true,
-                tilingPaddingVertical: 44,
-                tilingPaddingHorizontal: 64,
-                gravity: 0.22,
-                padding: 48,
+                tilingPaddingVertical: groupMode !== 'none' ? 28 : 44,
+                tilingPaddingHorizontal: groupMode !== 'none' ? 28 : 64,
+                padding: 44,
                 ...animOpts,
               }
             : effectiveLayout === 'breadthfirst'
@@ -763,6 +891,15 @@ export function GraphCanvas({
     cy.batch(() => {
       cy.nodes().forEach((item) => {
         const nodeEl = item as cytoscape.NodeSingular;
+        const id = nodeEl.id();
+        if (id.startsWith('group:')) {
+          const gKey = String(nodeEl.data('groupKey') ?? id);
+          const tint = resolveGroupStyle(gKey, theme === 'dark');
+          nodeEl.data('groupBg', tint.bg);
+          nodeEl.data('groupBorder', tint.border);
+          nodeEl.data('groupText', tint.text);
+          return;
+        }
         const ntype = nodeEl.data('nodeType') as string | undefined;
         if (!ntype) return;
         const st = palette[ntype] ?? {
@@ -1155,7 +1292,20 @@ export function GraphCanvas({
 
       <div className="workspace-kpi-bar">
         <span className="kpi-left">
-          <strong>{levelLabel === 'system' ? 'Overview' : levelLabel ?? 'Graph'}</strong> &middot; {effectiveLayoutLabel}
+          <strong>
+            {levelLabel === 'system'
+              ? 'Overview'
+              : levelLabel === 'program'
+                ? 'Modules & Tables'
+                : levelLabel === 'section'
+                  ? 'Classes & Symbols'
+                  : levelLabel === 'paragraph'
+                    ? 'Functions & Routes'
+                    : levelLabel === 'variable'
+                      ? 'Variables & Data'
+                      : levelLabel ?? 'Graph'}
+          </strong>{' '}
+          &middot; {effectiveLayoutLabel}
           {truncated ? (
             <span
               className="muted-tag"
@@ -1187,29 +1337,35 @@ export function GraphCanvas({
       {groupMode !== 'none' && serverGroups.length > 0 && (
         <div className="cluster-strip" data-testid="server-clusters-bar">
           <span className="muted-text" style={{ whiteSpace: 'nowrap' }}>
-            All Neo4j {groupMode === 'system' ? 'Systems' : 'Programs'} ({serverGroups.length}):
+            {groupMode === 'system' ? 'Projects' : 'Modules / Units'} ({serverGroups.length}):
           </span>
           {onToggleClusterMap && (
             <button
               type="button"
               className={`filter-chip ${clusterMapActive ? 'on' : ''}`}
               onClick={onToggleClusterMap}
-              title="Visualize cross-page server-side clusters and aggregated edges"
+              title="Visualize cross-project clusters and aggregated edges"
             >
               Cluster Map
             </button>
           )}
-          {serverGroups.slice(0, 18).map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              className={`filter-chip ${activeClusterKey === g.key ? 'on' : ''}`}
-              onClick={() => onSelectCluster?.(activeClusterKey === g.key ? '' : g.key)}
-              title={`Filter across all pages by ${g.key} (${g.nodeCount} nodes)`}
-            >
-              {g.key} ({g.nodeCount})
-            </button>
-          ))}
+          {serverGroups.slice(0, 18).map((g) => {
+            const shortKey =
+              groupMode === 'program' && g.systemName && g.key.startsWith(`${g.systemName.toUpperCase()}.`)
+                ? g.key.slice(g.systemName.length + 1)
+                : g.key;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                className={`filter-chip ${activeClusterKey === g.key ? 'on' : ''}`}
+                onClick={() => onSelectCluster?.(activeClusterKey === g.key ? '' : g.key)}
+                title={`Filter across all pages by ${g.key} (${g.nodeCount} nodes)`}
+              >
+                {shortKey} ({g.nodeCount})
+              </button>
+            );
+          })}
         </div>
       )}
 

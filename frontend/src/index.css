@@ -752,12 +752,19 @@ textarea:focus-visible {
 .cluster-strip {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 6px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-alt);
   overflow-x: auto;
+  white-space: nowrap;
   font-size: 11px;
+}
+
+.cluster-strip .filter-chip {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .edge-inspector-bar {
@@ -817,6 +824,12 @@ textarea:focus-visible {
   background: var(--hud-bg);
   backdrop-filter: blur(10px);
   box-shadow: 0 4px 16px rgba(2, 6, 23, 0.14);
+  transition: top 160ms var(--ease-out);
+}
+
+.center-stage.has-cluster-strip .inspector-launcher,
+.center-stage.has-cluster-strip .inspector-popover {
+  top: 116px;
 }
 
 .inspector-popover {
