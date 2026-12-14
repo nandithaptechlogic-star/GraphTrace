@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     hosted_ai_api_key: str = ""
     hosted_ai_model: str = "gpt-4o-mini"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     ingest_api_key: str = ""
     github_token: str = ""

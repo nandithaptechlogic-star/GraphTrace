@@ -170,11 +170,21 @@ class GeminiProvider(AIProvider):
         except httpx.TimeoutException as exc:
             raise AIProviderError(f"Gemini timed out after {self.timeout_sec}s.") from exc
         except httpx.HTTPError as exc:
-            raise AIProviderError(f"Gemini request failed: {exc}") from exc
+            safe_msg = str(exc).replace(self.api_key, "<REDACTED>")
+            raise AIProviderError(f"Gemini request failed: {safe_msg}") from exc
 
         try:
-            return body["candidates"][0]["content"]["parts"][0]["text"].strip()
-        except (KeyError, IndexError, AttributeError) as exc:
+            parts = body["candidates"][0]["content"]["parts"]
+            text_parts = [
+                p["text"].strip()
+                for p in parts
+                if isinstance(p, dict) and isinstance(p.get("text"), str) and not p.get("thought")
+            ]
+            combined = "\n".join(t for t in text_parts if t)
+            if not combined:
+                raise AIProviderError("Gemini returned empty response parts.")
+            return combined
+        except (KeyError, IndexError, AttributeError, TypeError) as exc:
             raise AIProviderError("Gemini returned unexpected response structure.") from exc
 
     async def generate_text(self, system_prompt: str, user_prompt: str) -> AIResponse:
