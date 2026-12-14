@@ -6,8 +6,12 @@
 - **Frontend:** Vite dev server on `http://127.0.0.1:5173/` and verified production build (`npx tsc -b && npm run build` -> `dist/`).
 - **Launcher Scripts:** `start-local.ps1` and `stop-local.ps1` inspected and aligned with local `.local-services` paths.
 
-## 2. Container & External Capabilities (Honest Disclosures)
-- **Docker (`infra/Dockerfile`, `infra/docker-compose.yml`):** Updated `Dockerfile` runtime stage (`openjdk-21-jre-headless`, `git`, `nodejs`, `typescript`) and `docker-compose.yml` (`NEO4J_READ_USER=cognivex_reader`, `AUTH_JWT_SECRET`). **Container build/runtime execution is `NOT VERIFIED / BLOCKED`** because `docker` CLI is not installed on this Windows host.
+## 2. Container & External Capabilities (Verified Status)
+- **Docker (`infra/Dockerfile`, `infra/docker-compose.yml`, `.dockerignore`):** Verified on Docker `29.10.1` + Compose `v5.8.1` (WSL2 Linux engine):
+  - `docker compose -f infra/docker-compose.yml config --quiet` exited `0`.
+  - Multi-stage `docker build -f infra/Dockerfile -t cognivex:verify .` succeeded (`937MB` image, `1.15MB` build context via `.dockerignore`).
+  - Container smoke test verified `/api/health`, `HTTP 200` serving `/app/frontend/dist/index.html` (`1531 B`), `ProLeap` JAR (`24.9 MB`), `OpenJDK 21.0.13.1`, `Node v20.19.2`, `Git 2.47.3`, and confirmed `.env` / `.cognivex_auth.db` are excluded from the image.
 - **Rust Toolchain (`cargo`/`rustc`):** Not installed on host; Rust parsing uses `tree-sitter-rust` AST in Python rather than `cargo`/`syn`.
-- **Hosted AI Providers (`GEMINI_API_KEY`, `HOSTED_AI_API_KEY`):** Both are unset (`False`) on host; `GeminiProvider` and `OpenAICompatibleProvider` HTTP handling & JSON/text parsing are verified via mocked `httpx` tests (`test_part_f_ai_providers.py`), while **live hosted API calls remain `NOT VERIFIED`**.
+- **Hosted AI Providers (`GEMINI_API_KEY`):** Configured and **verified live** using `gemini:gemini-3.5-flash-lite` via `x-goog-api-key` header (`2.36s – 2.96s` end-to-end `/api/ai/query` with graph citations; `HOSTED_AI_API_KEY` remains unset/mock-tested).
+- **Email OTP (`BREVO_API_KEY`) & Cloud Deploy (`vercel.json` / `render.yaml`):** `BREVO_API_KEY` / `BREVO_SENDER_EMAIL` are unset in local `.env` (real inbox OTP test pending); Vercel frontend + Render/AuraDB cloud deploy pending user push.
 - **Private GitHub PAT Clone:** Credential-header passing (`GIT_CONFIG_*`), redaction, and timeout cleanup are verified via `test_stage4_5_ingestion.py`; live remote private GitHub repo clone with a real PAT is **`NOT VERIFIED`** without user PAT.

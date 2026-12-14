@@ -34,8 +34,12 @@ services:
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-cognivex-change-me-in-production-jwt}
       AI_PROVIDER: ${AI_PROVIDER:-gemini}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       HOSTED_AI_API_KEY: ${HOSTED_AI_API_KEY:-}
       INGEST_API_KEY: ${INGEST_API_KEY:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      BREVO_SENDER_EMAIL: ${BREVO_SENDER_EMAIL:-}
+      BREVO_SENDER_NAME: ${BREVO_SENDER_NAME:-CogniVex}
 
 volumes:
   cognivex_neo4j_data:
