@@ -8,7 +8,8 @@ export default defineConfig({
       output: {
         manualChunks: {
           'react-vendor': ['react', 'react-dom', 'lucide-react'],
-          'cytoscape-vendor': ['cytoscape', 'cytoscape-dagre', 'cytoscape-fcose', 'dagre'],
+          'cytoscape-core': ['cytoscape'],
+          'cytoscape-layouts': ['dagre', 'cytoscape-dagre', 'cytoscape-fcose', 'layout-base', 'cose-base'],
         },
       },
     },

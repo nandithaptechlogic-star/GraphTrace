@@ -623,10 +623,12 @@ def get_group_clusters(
     return _cache_set(cache_key, payload)
 
 
-def _build_fulltext_query(raw: str) -> Optional[str]:
+def _build_fulltext_query(raw: str, prefix_only: bool = False) -> Optional[str]:
     tokens = re.findall(r"[A-Za-z0-9_]+", raw or "")
     if not tokens:
         return None
+    if prefix_only:
+        return " AND ".join(f"{tok}*" for tok in tokens[:6])
     return " AND ".join(f"*{tok}*" for tok in tokens[:6])
 
 
@@ -647,34 +649,60 @@ def search_entities(
     valid_types = [t for t in (node_types or []) if t in VALID_NODE_TYPES]
     sys_filter = system_id.strip().upper() if system_id and system_id.strip() else None
 
-    ft_query = _build_fulltext_query(q)
-    if ft_query:
+    ft_cypher = """
+        CALL db.index.fulltext.queryNodes('cognivex_entity_ft', $ftq, {limit: $ft_limit}) YIELD node AS n, score
+        WHERE (size($types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $types)
+          AND (
+            $sys IS NULL
+            OR toUpper(coalesce(n.projectName, '')) = $sys
+            OR toUpper(coalesce(n.systemName, '')) = $sys
+          )
+          AND (
+            toLower(coalesce(n.name, '')) CONTAINS toLower($q)
+            OR toLower(coalesce(n.condition, '')) CONTAINS toLower($q)
+            OR toLower(coalesce(n.sourceFile, '')) CONTAINS toLower($q)
+            OR toLower(coalesce(n.path, '')) CONTAINS toLower($q)
+          )
+        RETURN n
+        ORDER BY score DESC, coalesce(n.nodeType, labels(n)[0]), n.name
+        LIMIT $needed
+    """
+    needed = safe_offset + capped
+    ft_limit = max(120, needed * 4)
+
+    prefix_ft = _build_fulltext_query(q, prefix_only=True)
+    wild_ft = _build_fulltext_query(q, prefix_only=False)
+    merged_rows: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for ft_query in (prefix_ft, wild_ft):
+        if not ft_query:
+            continue
         try:
             ft_rows = db.run_read(
-                """
-                CALL db.index.fulltext.queryNodes('cognivex_entity_ft', $ftq) YIELD node AS n, score
-                WHERE (size($types) = 0 OR coalesce(n.nodeType, labels(n)[0]) IN $types)
-                  AND (
-                    $sys IS NULL
-                    OR toUpper(coalesce(n.projectName, '')) = $sys
-                    OR toUpper(coalesce(n.systemName, '')) = $sys
-                  )
-                  AND (
-                    toLower(coalesce(n.name, '')) CONTAINS toLower($q)
-                    OR toLower(coalesce(n.condition, '')) CONTAINS toLower($q)
-                    OR toLower(coalesce(n.sourceFile, '')) CONTAINS toLower($q)
-                    OR toLower(coalesce(n.path, '')) CONTAINS toLower($q)
-                  )
-                RETURN n
-                ORDER BY score DESC, coalesce(n.nodeType, labels(n)[0]), n.name
-                SKIP $offset LIMIT $limit
-                """,
-                {"ftq": ft_query, "q": q, "types": valid_types, "sys": sys_filter, "offset": safe_offset, "limit": capped},
+                ft_cypher,
+                {
+                    "ftq": ft_query,
+                    "ft_limit": ft_limit,
+                    "q": q,
+                    "types": valid_types,
+                    "sys": sys_filter,
+                    "needed": needed,
+                },
             )
-            if ft_rows:
-                return [_serialize_node(r["n"], include_heavy=False) for r in ft_rows]
+            for r in ft_rows:
+                ser = _serialize_node(r["n"], include_heavy=False)
+                if ser["id"] not in seen_ids:
+                    seen_ids.add(ser["id"])
+                    merged_rows.append(ser)
+                    if len(merged_rows) >= needed:
+                        break
+            if len(merged_rows) >= needed:
+                break
         except Exception:
             pass
+    if merged_rows:
+        return merged_rows[safe_offset:needed]
 
     rows = db.run_read(
         """
