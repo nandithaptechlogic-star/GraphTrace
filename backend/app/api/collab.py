@@ -15,6 +15,13 @@ from app.collab.store import CollabStore, LinkConflictError, get_collab_store
 router = APIRouter(prefix="/api/collab", tags=["collab"])
 
 
+def _extract_node_project(node_id: str) -> Optional[str]:
+    parts = (node_id or "").split(":")
+    if len(parts) >= 3 and parts[1].strip():
+        return parts[1].strip().upper()
+    return None
+
+
 class LinkRequestPayload(BaseModel):
     operator_username: str = Field(default="", max_length=60)
 
@@ -102,6 +109,15 @@ def create_share_link(
     admin: AuthenticatedUser = Depends(require_role("admin")),
     store: CollabStore = Depends(get_collab_store),
 ):
+    if "*" not in admin.allowed_projects:
+        node_proj = _extract_node_project(payload.node_id)
+        body_proj = (payload.project_name or "").strip().upper() or None
+        if node_proj and body_proj and node_proj != body_proj:
+            raise HTTPException(status_code=403, detail="Node project does not match requested project scope.")
+        target_proj = node_proj or body_proj
+        if not target_proj:
+            raise HTTPException(status_code=403, detail="Project scope is required to create a share link.")
+        enforce_project_permission(admin, target_proj)
     return {"share": store.create_share_link(admin.username, payload.node_id, payload.node_label, payload.project_name)}
 
 
@@ -111,7 +127,7 @@ def list_share_links(
     store: CollabStore = Depends(get_collab_store),
 ):
     shares = store.list_share_links(include_revoked=(user.role == "admin"))
-    if user.role != "admin" and "*" not in user.allowed_projects:
+    if "*" not in user.allowed_projects:
         allowed = {p.upper() for p in user.allowed_projects}
         shares = [s for s in shares if (s.get("projectName") or "").upper() in allowed]
     return {"shares": shares}
@@ -132,13 +148,19 @@ def revoke_share_link(
 @router.get("/shares/{token}/resolve")
 def resolve_share_link(
     token: str,
-    _user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
+    user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
     store: CollabStore = Depends(get_collab_store),
 ):
     try:
-        return {"share": store.resolve_share_link(token)}
+        share = store.resolve_share_link(token)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if "*" not in user.allowed_projects:
+        proj = (share.get("projectName") or "").strip().upper() or _extract_node_project(str(share.get("nodeId") or ""))
+        if not proj:
+            raise HTTPException(status_code=403, detail="Project scope is required to access this share link.")
+        enforce_project_permission(user, proj)
+    return {"share": share}
 
 
 @router.put("/nodes/{node_id:path}/note")
@@ -148,8 +170,15 @@ def update_node_note(
     user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     store: CollabStore = Depends(get_collab_store),
 ):
-    if user.role == "operator":
-        enforce_project_permission(user, payload.project_name)
+    if "*" not in user.allowed_projects:
+        node_proj = _extract_node_project(node_id)
+        body_proj = (payload.project_name or "").strip().upper() or None
+        if node_proj and body_proj and node_proj != body_proj:
+            raise HTTPException(status_code=403, detail="Node project does not match requested project scope.")
+        target_proj = node_proj or body_proj
+        if not target_proj:
+            raise HTTPException(status_code=403, detail="Project scope is required to update node notes.")
+        enforce_project_permission(user, target_proj)
     return store.save_node_note(user.username, user.role, node_id, payload.note)
 
 
@@ -159,9 +188,8 @@ def get_node_note(
     user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
     store: CollabStore = Depends(get_collab_store),
 ):
-    if user.role != "admin" and "*" not in user.allowed_projects:
-        parts = (node_id or "").split(":")
-        proj = parts[1].strip().upper() if len(parts) >= 3 and parts[1].strip() else None
+    if "*" not in user.allowed_projects:
+        proj = _extract_node_project(node_id)
         if not proj:
             raise HTTPException(status_code=403, detail="Project scope is required to read node notes.")
         enforce_project_permission(user, proj)

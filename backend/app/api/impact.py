@@ -42,7 +42,7 @@ def get_entity_impact(
     proj = _extract_node_project(node_id)
     if proj:
         enforce_project_permission(user, proj)
-    elif user.role != "admin" and "*" not in user.allowed_projects:
+    elif "*" not in user.allowed_projects:
         raise HTTPException(status_code=403, detail="Project scope is required for this account.")
     try:
         return analyze_impact(

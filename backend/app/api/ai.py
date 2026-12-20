@@ -36,7 +36,7 @@ async def query_knowledge_graph(
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
 ):
-    if user.role != "admin" and "*" not in user.allowed_projects:
+    if "*" not in user.allowed_projects:
         if not payload.project:
             raise HTTPException(status_code=403, detail="Specify an allowed project scope to query the knowledge graph.")
         enforce_project_permission(user, payload.project)

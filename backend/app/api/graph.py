@@ -33,7 +33,7 @@ def get_db_manager() -> Neo4jManager:
 
 def _enforce_read_scope(user: AuthenticatedUser, project_or_system: Optional[str] = None, node_id: Optional[str] = None) -> None:
     """Restrict read endpoints to allowed_projects when wildcard '*' is not granted."""
-    if user.role == "admin" or "*" in user.allowed_projects:
+    if "*" in user.allowed_projects:
         return
     target = (project_or_system or "").strip().upper() or None
     if not target and node_id:
@@ -81,6 +81,8 @@ def graph_overview(
     db: Neo4jManager = Depends(get_db_manager),
 ):
     _enforce_read_scope(user, project_or_system=system_id)
+    if program_id and "*" not in user.allowed_projects:
+        _enforce_read_scope(user, node_id=program_id)
     try:
         return get_overview_subgraph(
             db,
