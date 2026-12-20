@@ -54,7 +54,7 @@ export function DemoUploadModal({
     setError(null);
     setSuccess(null);
     if (!canUpload) {
-      setError('Demo Viewer is read-only. Switch to Demo Operator or Demo Admin to try uploading files.');
+      setError('Demo Viewer is read-only. Exit Demo to try Operator or Admin, or sign in to continue.');
       return;
     }
     if (limitReached) {
@@ -119,7 +119,7 @@ export function DemoUploadModal({
 
           {!canUpload && (
             <div className="error-box">
-              Demo Viewer is read-only. Switch to <strong>Demo Operator</strong> or <strong>Demo Admin</strong> to try uploading.
+              Demo Viewer is read-only. Exit Demo to try <strong>Operator</strong> or <strong>Admin</strong>, or sign in to continue.
             </div>
           )}
 

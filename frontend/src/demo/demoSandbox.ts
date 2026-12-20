@@ -743,7 +743,7 @@ export function demoUploadFiles(
   files: DemoUploadedFile[],
 ): DemoUploadResult {
   if (role === 'viewer') {
-    throw new Error('Demo Viewer is read-only. Switch to Demo Operator or Demo Admin to try uploading files.');
+    throw new Error('Demo Viewer is read-only. Exit Demo to try Operator or Admin, or sign in to continue.');
   }
   const state = loadDemoState();
   const used = state.uploadsUsed ?? 0;

@@ -927,23 +927,13 @@ export default function App() {
                   <UploadCloud size={14} /> Try Upload
                 </button>
               )}
-              <select
-                aria-label="Switch Demo Role"
-                className="btn-secondary-sm"
-                value={currentUser.role}
-                onChange={(e) => {
-                  const nextRole = e.target.value as 'viewer' | 'operator' | 'admin';
-                  setActiveDemoRole(nextRole);
-                  setCurrentUser(getDemoUser(nextRole));
-                  setDetails(null);
-                  setImpactData(null);
-                  setAiResponse(null);
-                }}
+              <span
+                className="status-pill"
+                style={{ cursor: 'default', textTransform: 'capitalize' }}
+                title="Demo role is locked for this session. Exit Demo to choose a different role, or sign in to continue."
               >
-                <option value="viewer">Demo: Viewer</option>
-                <option value="operator">Demo: Operator</option>
-                <option value="admin">Demo: Admin</option>
-              </select>
+                Demo: {currentUser.role}
+              </span>
               <button
                 type="button"
                 className="btn-secondary-sm"
