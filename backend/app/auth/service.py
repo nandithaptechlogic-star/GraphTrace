@@ -259,13 +259,15 @@ class AuthStore:
                 ]
                 is_local = self.settings.app_env.lower() == "local"
                 for uname, dname, role, projects, raw_pw, repo_default in defaults:
-                    effective_pw = raw_pw
-                    if not is_local and raw_pw == repo_default:
+                    effective_pw = (raw_pw or "").strip()
+                    if not is_local and (effective_pw == repo_default or len(effective_pw) < 8):
                         effective_pw = secrets.token_urlsafe(24)
                         logging.getLogger("cognivex.security").warning(
-                            "bootstrap_password_randomized user=%s reason=repo_default_in_non_local_env",
+                            "bootstrap_password_randomized user=%s reason=missing_short_or_default_in_non_local_env",
                             uname,
                         )
+                    elif len(effective_pw) < 8:
+                        effective_pw = repo_default
                     conn.execute(
                         """
                         INSERT INTO users (username, display_name, role, allowed_projects, password_hash, disabled, created_at, updated_at)
