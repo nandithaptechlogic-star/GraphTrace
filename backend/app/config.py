@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     auth_bootstrap_admin_password: str = "Admin#Cognivex26"
     auth_demo_viewer_enabled: bool = True
     auth_admin_signup_code: str = ""
+    auth_superadmin_username: str = ""
+    auth_superadmin_password: str = ""
 
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = Field(default=587, ge=1, le=65535)

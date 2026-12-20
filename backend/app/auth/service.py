@@ -251,28 +251,60 @@ class AuthStore:
         now = int(time.time())
         with self._lock, self._connect() as conn:
             cnt = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
-            if cnt > 0:
-                return
-            defaults = [
-                ("explorer", "Explorer (Viewer)", "viewer", ["*"], self.settings.auth_bootstrap_viewer_password, "Viewer#Cognivex26"),
-                ("ingestor", "Pipeline Operator", "operator", ["*"], self.settings.auth_bootstrap_operator_password, "Operator#Cognivex26"),
-                ("admin", "System Administrator", "admin", ["*"], self.settings.auth_bootstrap_admin_password, "Admin#Cognivex26"),
-            ]
-            is_local = self.settings.app_env.lower() == "local"
-            for uname, dname, role, projects, raw_pw, repo_default in defaults:
-                effective_pw = raw_pw
-                if not is_local and raw_pw == repo_default:
-                    effective_pw = secrets.token_urlsafe(24)
-                    logging.getLogger("cognivex.security").warning(
-                        "bootstrap_password_randomized user=%s reason=repo_default_in_non_local_env",
-                        uname,
+            if cnt == 0:
+                defaults = [
+                    ("explorer", "Explorer (Viewer)", "viewer", ["*"], self.settings.auth_bootstrap_viewer_password, "Viewer#Cognivex26"),
+                    ("ingestor", "Pipeline Operator", "operator", ["*"], self.settings.auth_bootstrap_operator_password, "Operator#Cognivex26"),
+                    ("admin", "System Administrator", "admin", ["*"], self.settings.auth_bootstrap_admin_password, "Admin#Cognivex26"),
+                ]
+                is_local = self.settings.app_env.lower() == "local"
+                for uname, dname, role, projects, raw_pw, repo_default in defaults:
+                    effective_pw = raw_pw
+                    if not is_local and raw_pw == repo_default:
+                        effective_pw = secrets.token_urlsafe(24)
+                        logging.getLogger("cognivex.security").warning(
+                            "bootstrap_password_randomized user=%s reason=repo_default_in_non_local_env",
+                            uname,
+                        )
+                    conn.execute(
+                        """
+                        INSERT INTO users (username, display_name, role, allowed_projects, password_hash, disabled, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                        """,
+                        (uname, dname, role, json.dumps(projects), hash_password(effective_pw), now, now),
                     )
+                conn.commit()
+        self._ensure_env_superadmin()
+
+    def _ensure_env_superadmin(self) -> None:
+        """Create or update the hidden website-owner (superadmin) from env vars only (never hardcoded)."""
+        sa_user = (self.settings.auth_superadmin_username or "").strip().lower()
+        sa_pw = self.settings.auth_superadmin_password or ""
+        if not sa_user or len(sa_pw) < 8:
+            return
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            existing = conn.execute(
+                "SELECT username FROM users WHERE lower(username) = ?",
+                (sa_user,),
+            ).fetchone()
+            pw_hash = hash_password(sa_pw)
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET role = 'superadmin', password_hash = ?, disabled = 0, updated_at = ?
+                    WHERE lower(username) = ?
+                    """,
+                    (pw_hash, now, sa_user),
+                )
+            else:
                 conn.execute(
                     """
                     INSERT INTO users (username, display_name, role, allowed_projects, password_hash, disabled, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                    VALUES (?, 'Platform Owner', 'superadmin', '[]', ?, 0, ?, ?)
                     """,
-                    (uname, dname, role, json.dumps(projects), hash_password(effective_pw), now, now),
+                    (sa_user, pw_hash, now, now),
                 )
             conn.commit()
 
