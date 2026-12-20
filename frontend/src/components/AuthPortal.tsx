@@ -431,11 +431,11 @@ export function AuthPortal({
             )}
 
             <label className="field-label">
-              <span>Username, Gmail, or Phone</span>
+              <span>Username or Email</span>
               <input
                 type="text"
                 autoComplete="username"
-                placeholder="Enter username"
+                placeholder="Enter username or email"
                 value={loginIdentifier}
                 onChange={(e) => {
                   setLoginIdentifier(e.target.value);
@@ -484,9 +484,9 @@ export function AuthPortal({
         </>
       ) : step === 'form' ? (
         <>
-          <h2 id="auth-modal-title">Create GraphTrace Account</h2>
+          <h2 id="auth-modal-title">Create account</h2>
           <p className="signin-sub">
-            Choose any username, enter a Gmail address or phone number (at least one required), solve the security check, and verify.
+            Sign up and verify with a one-time code.
           </p>
 
           <form className="stack-sm" onSubmit={handleSendVerification} noValidate>
@@ -497,11 +497,11 @@ export function AuthPortal({
             )}
 
             <label className="field-label">
-              <span>Username (any handle or name)</span>
+              <span>Username</span>
               <input
                 type="text"
                 autoComplete="username"
-                placeholder="e.g. nanditha.dev or your handle"
+                placeholder="yourname"
                 value={regUsername}
                 onChange={(e) => {
                   setRegUsername(e.target.value);
@@ -515,7 +515,7 @@ export function AuthPortal({
               <label className="field-label">
                 <span>
                   <Mail size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Gmail / Email (or Phone)
+                  Email
                 </span>
                 <input
                   type="email"
@@ -533,7 +533,7 @@ export function AuthPortal({
               <label className="field-label">
                 <span>
                   <Phone size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Phone Number (or Email)
+                  Phone (optional)
                 </span>
                 <input
                   type="tel"
@@ -551,7 +551,7 @@ export function AuthPortal({
 
             <div className="auth-two-col">
               <label className="field-label">
-                <span>Create Password</span>
+                <span>Password</span>
                 <div className="pw-input-wrap">
                   <input
                     type={showRegPw ? 'text' : 'password'}

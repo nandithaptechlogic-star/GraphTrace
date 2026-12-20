@@ -609,7 +609,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     expect(api.overview).not.toHaveBeenCalled();
 
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByPlaceholderText('Enter username'), { target: { value: 'explorer' } });
+    fireEvent.change(within(dialog).getByPlaceholderText('Enter username or email'), { target: { value: 'explorer' } });
     fireEvent.change(within(dialog).getByPlaceholderText('Enter password'), { target: { value: 'viewer-pass' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /^Sign In$/i }));
 
@@ -739,13 +739,13 @@ describe('CogniVex App UI & State Regression Suite', () => {
     const createBtn = await screen.findByRole('button', { name: /Create account/i });
     fireEvent.click(createBtn);
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create GraphTrace Account' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create account' })).toBeInTheDocument());
     expect(screen.getByRole('radio', { name: /Viewer/i })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Operator/i })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Administrator/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('radio', { name: /Operator/i }));
-    fireEvent.change(screen.getByPlaceholderText(/nanditha\.dev/i), { target: { value: 'Nanditha Custom' } });
+    fireEvent.change(screen.getByPlaceholderText(/yourname/i), { target: { value: 'Nanditha Custom' } });
     fireEvent.change(screen.getByPlaceholderText('name@gmail.com'), { target: { value: 'nanditha@gmail.com' } });
     fireEvent.change(screen.getByPlaceholderText('+91 98765 43210'), { target: { value: '+919876543210' } });
     fireEvent.change(screen.getByPlaceholderText('At least 8 characters'), { target: { value: 'SecretPass1' } });
@@ -793,9 +793,9 @@ describe('CogniVex App UI & State Regression Suite', () => {
 
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: /Create account/i }));
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create GraphTrace Account' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create account' })).toBeInTheDocument());
 
-    fireEvent.change(screen.getByPlaceholderText(/nanditha\.dev/i), { target: { value: 'PhoneOnlyDev' } });
+    fireEvent.change(screen.getByPlaceholderText(/yourname/i), { target: { value: 'PhoneOnlyDev' } });
     fireEvent.change(screen.getByPlaceholderText('At least 8 characters'), { target: { value: 'PhonePass1' } });
     fireEvent.change(screen.getByPlaceholderText('Re-enter password'), { target: { value: 'PhonePass1' } });
     fireEvent.change(screen.getByPlaceholderText('Enter the 6 characters shown above'), { target: { value: 'XYZ123' } });
@@ -916,9 +916,9 @@ describe('CogniVex App UI & State Regression Suite', () => {
     });
 
     render(<App />);
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create GraphTrace Account' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create account' })).toBeInTheDocument());
 
-    fireEvent.change(screen.getByPlaceholderText(/nanditha\.dev/i), { target: { value: 'BrevoTester' } });
+    fireEvent.change(screen.getByPlaceholderText(/yourname/i), { target: { value: 'BrevoTester' } });
     fireEvent.change(screen.getByPlaceholderText('name@gmail.com'), { target: { value: 'brevo.user@gmail.com' } });
     fireEvent.change(screen.getByPlaceholderText('At least 8 characters'), { target: { value: 'BrevoPass1' } });
     fireEvent.change(screen.getByPlaceholderText('Re-enter password'), { target: { value: 'BrevoPass1' } });
