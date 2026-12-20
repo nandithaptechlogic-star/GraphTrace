@@ -18,6 +18,7 @@ import {
 import { getDemoUser, loadDemoState, setActiveDemoRole } from '../demo/demoSandbox';
 import type { AuthUser, HealthResponse, UserRole } from '../types/graph';
 import { AuthPortal } from './AuthPortal';
+import { RoleDemoShowcase } from './RoleDemoShowcase';
 import type { ThemeMode } from './GraphCanvas';
 
 interface LandingPageProps {
@@ -326,7 +327,6 @@ function CodeMapPreview() {
   const [selectedId, setSelectedId] = useState<string>('check-password');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusPath, setFocusPath] = useState<boolean>(true);
-  const [previewRole, setPreviewRole] = useState<'admin' | 'operator' | 'viewer'>('admin');
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageBox, setStageBox] = useState<{ w: number; h: number; links: FlowLink[] }>({
     w: 600,
@@ -409,31 +409,6 @@ function CodeMapPreview() {
     e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
     e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
   };
-
-  const previewRoles: Record<'admin' | 'operator' | 'viewer', { label: string; tag: string; file: string; action: string; accent: string }> = {
-    admin: {
-      label: 'Admin',
-      tag: 'Full Control',
-      file: 'ACCTMGR.cbl',
-      action: 'Shared node link · Silent edit saved · Sees linked operator activity',
-      accent: '#818cf8',
-    },
-    operator: {
-      label: 'Operator',
-      tag: 'Build & Edit',
-      file: 'RATECALC.cbl',
-      action: 'Uploaded 3 files · Updated node note · Opt-in link active',
-      accent: '#34d399',
-    },
-    viewer: {
-      label: 'Viewer',
-      tag: 'Read-Only',
-      file: 'LOAN_LEDGER.sql',
-      action: 'Tracing impact path · Asked AI question · Edits locked',
-      accent: '#60a5fa',
-    },
-  };
-  const currentPreviewRole = previewRoles[previewRole];
 
   return (
     <div className="glass-diagram-card" data-ui="true" onPointerMove={handleCardPointerMove}>
@@ -532,30 +507,6 @@ function CodeMapPreview() {
       <div className="gd-footer">
         <span className="gd-footer-dot" style={{ background: activeNode.accent }} />
         <p>{activeNode.summary}</p>
-      </div>
-
-      <div className="gd-role-preview" role="region" aria-label="Role preview on demo file">
-        <div className="gd-role-tabs" role="tablist" aria-label="Preview workspace role">
-          {(['admin', 'operator', 'viewer'] as const).map((r) => (
-            <button
-              key={r}
-              type="button"
-              role="tab"
-              aria-selected={previewRole === r}
-              className={`gd-role-tab ${previewRole === r ? 'active' : ''}`}
-              onClick={() => setPreviewRole(r)}
-            >
-              {previewRoles[r].label}
-            </button>
-          ))}
-        </div>
-        <div className="gd-role-live-row">
-          <span className="gd-role-badge" style={{ borderColor: currentPreviewRole.accent, color: currentPreviewRole.accent }}>
-            {currentPreviewRole.tag}
-          </span>
-          <span className="gd-role-file">{currentPreviewRole.file}</span>
-          <span className="gd-role-action">{currentPreviewRole.action}</span>
-        </div>
       </div>
     </div>
   );
@@ -783,61 +734,7 @@ export function LandingPage({
             </div>
           </section>
 
-          <section id="sec-roles" className="roles-showcase-band">
-            <div className="section-head-plain roles-head">
-              <h2>Three roles, clear boundaries</h2>
-              <p>Every workspace separates ownership, editing, and read-only exploration by design.</p>
-            </div>
-            <div className="roles-grid">
-              <div className="role-showcase-card">
-                <div className="role-card-top">
-                  <span className="role-dot" style={{ background: '#818cf8' }} />
-                  <strong>Admin</strong>
-                  <span className="role-pill">Owner</span>
-                </div>
-                <p>
-                  Creates and owns the workspace. Uploads repositories, invites operators, shares specific node links,
-                  and monitors activity only from operators who explicitly opt in.
-                </p>
-              </div>
-              <div className="role-showcase-card">
-                <div className="role-card-top">
-                  <span className="role-dot" style={{ background: '#34d399' }} />
-                  <strong>Operator</strong>
-                  <span className="role-pill">Builder</span>
-                </div>
-                <p>
-                  Uploads code files, edits notes on projects they manage, and can remove only their own uploads.
-                  Admin-owned projects stay protected from accidental deletion.
-                </p>
-              </div>
-              <div className="role-showcase-card">
-                <div className="role-card-top">
-                  <span className="role-dot" style={{ background: '#60a5fa' }} />
-                  <strong>Viewer</strong>
-                  <span className="role-pill">Read-Only</span>
-                </div>
-                <p>
-                  Explores the visual graph, traces upstream and downstream change impact, and asks plain-English
-                  questions backed by graph evidence — with edits and uploads locked.
-                </p>
-              </div>
-            </div>
-            <div className="how-it-works-strip" aria-label="How GraphTrace works">
-              <div className="how-step">
-                <span className="how-num">1</span>
-                <span><strong>Upload or connect</strong> a GitHub repo, ZIP, or SQL/COBOL files.</span>
-              </div>
-              <div className="how-step">
-                <span className="how-num">2</span>
-                <span><strong>Map &amp; trace</strong> dependencies, impact paths, and ask AI grounded in the graph.</span>
-              </div>
-              <div className="how-step">
-                <span className="how-num">3</span>
-                <span><strong>Try Demo or invite</strong> your team with strict Admin, Operator, and Viewer controls.</span>
-              </div>
-            </div>
-          </section>
+          <RoleDemoShowcase onStartDemo={(role) => handleStartDemo(role)} />
 
           <section id="sec-team" className="team-strip-band">
             <div className="team-strip-head">
