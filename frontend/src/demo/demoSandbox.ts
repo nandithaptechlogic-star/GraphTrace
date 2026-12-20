@@ -522,7 +522,9 @@ export function demoAiQuery(
 ): { response: AIQueryResponse; nextState: DemoSandboxState } {
   const state = loadDemoState();
   if (state.queriesUsed >= DEMO_MAX_QUERIES) {
-    throw new Error(`Demo query limit reached (${DEMO_MAX_QUERIES}/${DEMO_MAX_QUERIES}). Reset Demo to continue.`);
+    throw new Error(
+      `Enjoyed the demo? You've reached the ${DEMO_MAX_QUERIES}-query demo limit. Sign in or create an account to continue with your own live workspace (or click Reset Demo).`,
+    );
   }
   const qLower = question.toLowerCase();
   const matched = visibleNodesForRole(state, role).filter(
@@ -659,7 +661,9 @@ export function demoEditNodeNote(role: UserRole, nodeId: string, newNote: string
   }
   const state = loadDemoState();
   if (state.editsUsed >= DEMO_MAX_EDITS) {
-    throw new Error(`Demo edit limit reached (${DEMO_MAX_EDITS}/${DEMO_MAX_EDITS}). Reset Demo to continue.`);
+    throw new Error(
+      `Enjoyed the demo? You've reached the ${DEMO_MAX_EDITS}-edit demo limit. Sign in or create an account to continue with your own live workspace (or click Reset Demo).`,
+    );
   }
   const idx = state.nodes.findIndex((n) => n.id === nodeId);
   if (idx === -1) return state;

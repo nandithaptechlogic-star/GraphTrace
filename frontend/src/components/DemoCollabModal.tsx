@@ -109,6 +109,11 @@ export function DemoCollabModal({
           </div>
 
           {error && <div className="error-box">{error}</div>}
+          {(state.queriesUsed >= DEMO_MAX_QUERIES || state.editsUsed >= DEMO_MAX_EDITS) && (
+            <div className="info-banner" style={{ fontSize: 12 }}>
+              <strong>Enjoyed the demo?</strong> Continue with your own live workspace by signing in or creating an account via <strong>Exit Demo</strong>.
+            </div>
+          )}
           {notice && <div className="info-banner">{notice}</div>}
 
           {/* Admin-Operator opt-in linking controls */}
