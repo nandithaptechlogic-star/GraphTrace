@@ -233,17 +233,25 @@ class AuthStore:
             if cnt > 0:
                 return
             defaults = [
-                ("explorer", "Explorer (Viewer)", "viewer", ["*"], self.settings.auth_bootstrap_viewer_password),
-                ("ingestor", "Pipeline Operator", "operator", ["*"], self.settings.auth_bootstrap_operator_password),
-                ("admin", "System Administrator", "admin", ["*"], self.settings.auth_bootstrap_admin_password),
+                ("explorer", "Explorer (Viewer)", "viewer", ["*"], self.settings.auth_bootstrap_viewer_password, "Viewer#Cognivex26"),
+                ("ingestor", "Pipeline Operator", "operator", ["*"], self.settings.auth_bootstrap_operator_password, "Operator#Cognivex26"),
+                ("admin", "System Administrator", "admin", ["*"], self.settings.auth_bootstrap_admin_password, "Admin#Cognivex26"),
             ]
-            for uname, dname, role, projects, raw_pw in defaults:
+            is_local = self.settings.app_env.lower() == "local"
+            for uname, dname, role, projects, raw_pw, repo_default in defaults:
+                effective_pw = raw_pw
+                if not is_local and raw_pw == repo_default:
+                    effective_pw = secrets.token_urlsafe(24)
+                    logging.getLogger("cognivex.security").warning(
+                        "bootstrap_password_randomized user=%s reason=repo_default_in_non_local_env",
+                        uname,
+                    )
                 conn.execute(
                     """
                     INSERT INTO users (username, display_name, role, allowed_projects, password_hash, disabled, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, 0, ?, ?)
                     """,
-                    (uname, dname, role, json.dumps(projects), hash_password(raw_pw), now, now),
+                    (uname, dname, role, json.dumps(projects), hash_password(effective_pw), now, now),
                 )
             conn.commit()
 

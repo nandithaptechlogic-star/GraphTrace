@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
 import secrets
 import sqlite3
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from fastapi import Depends
 
@@ -24,10 +25,12 @@ class CollabStore:
         self._lock = threading.Lock()
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        return conn
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(str(self.db_path), timeout=10.0)) as conn:
+            conn.row_factory = sqlite3.Row
+            with conn:
+                yield conn
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:

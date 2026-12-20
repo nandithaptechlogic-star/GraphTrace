@@ -106,7 +106,11 @@ def list_share_links(
     user: AuthenticatedUser = Depends(get_current_user),
     store: CollabStore = Depends(get_collab_store),
 ):
-    return {"shares": store.list_share_links(include_revoked=(user.role == "admin"))}
+    shares = store.list_share_links(include_revoked=(user.role == "admin"))
+    if user.role != "admin" and "*" not in user.allowed_projects:
+        allowed = {p.upper() for p in user.allowed_projects}
+        shares = [s for s in shares if (s.get("projectName") or "").upper() in allowed]
+    return {"shares": shares}
 
 
 @router.post("/shares/{token}/revoke")
@@ -148,9 +152,15 @@ def update_node_note(
 @router.get("/nodes/{node_id:path}/note")
 def get_node_note(
     node_id: str,
-    _user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_current_user),
     store: CollabStore = Depends(get_collab_store),
 ):
+    if user.role != "admin" and "*" not in user.allowed_projects:
+        parts = (node_id or "").split(":")
+        proj = parts[1].strip().upper() if len(parts) >= 3 and parts[1].strip() else None
+        if not proj:
+            raise HTTPException(status_code=403, detail="Project scope is required to read node notes.")
+        enforce_project_permission(user, proj)
     return store.get_node_note(node_id)
 
 
