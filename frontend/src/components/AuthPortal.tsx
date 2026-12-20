@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  KeyRound,
   LogIn,
   Mail,
   Phone,
@@ -64,7 +63,6 @@ interface FieldErrors {
   confirmPassword?: string;
   captchaAnswer?: string;
   terms?: string;
-  adminInviteCode?: string;
   verificationCode?: string;
 }
 
@@ -92,7 +90,6 @@ export function AuthPortal({
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPw, setShowRegPw] = useState(false);
   const [showRegConfirmPw, setShowRegConfirmPw] = useState(false);
-  const [adminInviteCode, setAdminInviteCode] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [termsModalOpen, setTermsModalOpen] = useState(false);
 
@@ -226,10 +223,6 @@ export function AuthPortal({
       errs.confirmPassword = 'Passwords do not match.';
     }
 
-    if (selectedRole === 'admin' && !adminInviteCode.trim()) {
-      errs.adminInviteCode = 'Administrator role requires the server Admin Invite Code.';
-    }
-
     if (!captcha || !captchaAnswer.trim()) {
       errs.captchaAnswer = 'Enter the security CAPTCHA characters.';
     }
@@ -269,7 +262,6 @@ export function AuthPortal({
         captcha_id: captcha.captchaId,
         captcha_answer: captchaAnswer.trim(),
         accepted_terms: acceptedTerms,
-        admin_invite_code: selectedRole === 'admin' ? adminInviteCode.trim() : undefined,
       });
       setVerificationState(res);
       setVerificationCode('');
@@ -295,7 +287,6 @@ export function AuthPortal({
         phone: verificationState.phone,
         role: selectedRole,
         display_name: regUsername.trim(),
-        admin_invite_code: selectedRole === 'admin' ? adminInviteCode.trim() : undefined,
       });
       setVerificationState(res);
       setVerificationCode('');
@@ -354,7 +345,6 @@ export function AuthPortal({
         password: regPassword,
         confirm_password: regConfirmPassword,
         accepted_terms: acceptedTerms,
-        admin_invite_code: selectedRole === 'admin' ? adminInviteCode.trim() : undefined,
       });
       const welcomeMsg = formatWelcomeNotice(res.welcomeEmail);
       setRegPassword('');
@@ -416,7 +406,6 @@ export function AuthPortal({
               className={`auth-role-option ${checked ? 'active' : ''}`}
               onClick={() => {
                 setSelectedRole(opt.role);
-                setFieldErrors((prev) => ({ ...prev, adminInviteCode: undefined }));
               }}
             >
               <span className="auth-role-title">{opt.title}</span>
@@ -611,30 +600,6 @@ export function AuthPortal({
                 {fieldErrors.confirmPassword && <span className="field-error-text">{fieldErrors.confirmPassword}</span>}
               </label>
             </div>
-
-            {selectedRole === 'admin' && (
-              <label className="field-label">
-                <span>
-                  <KeyRound size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Administrator Invite Code
-                </span>
-                <input
-                  type="password"
-                  placeholder="Enter AUTH_ADMIN_SIGNUP_CODE from server .env"
-                  value={adminInviteCode}
-                  onChange={(e) => {
-                    setAdminInviteCode(e.target.value);
-                    setFieldErrors((p) => ({ ...p, adminInviteCode: undefined }));
-                  }}
-                />
-                {regConfig && !regConfig.adminInviteConfigured && (
-                  <span className="field-hint-text">
-                    AUTH_ADMIN_SIGNUP_CODE is not set in backend/.env yet — Administrator self-signup is locked until configured.
-                  </span>
-                )}
-                {fieldErrors.adminInviteCode && <span className="field-error-text">{fieldErrors.adminInviteCode}</span>}
-              </label>
-            )}
 
             <div className="captcha-box">
               <div className="captcha-visual-row">
