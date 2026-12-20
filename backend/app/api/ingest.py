@@ -51,9 +51,9 @@ def _claim_or_enforce_project(
     db: Neo4jManager,
     auth_store: AuthStore,
 ) -> None:
-    """Allow a company admin to claim a brand-new project name; enforce scope for existing projects."""
+    """Allow an admin or operator to claim a brand-new project name and record ownership; enforce scope for existing projects."""
     target = (project_name or "DEFAULT").strip().upper()
-    if user.role == "admin" and "*" not in user.allowed_projects and target not in [p.upper() for p in user.allowed_projects]:
+    if user.role in ("admin", "operator"):
         try:
             existing = db.run_read(
                 "MATCH (n) WHERE toUpper(coalesce(n.projectName, '')) = $proj RETURN count(n) AS cnt",
@@ -63,8 +63,10 @@ def _claim_or_enforce_project(
         except Exception:
             count = 1
         if count == 0:
-            auth_store.grant_project_access(user.username, target)
-            user.allowed_projects.append(target)
+            auth_store.set_project_owner(target, user.username, user.role)
+            if "*" not in user.allowed_projects and target not in [p.upper() for p in user.allowed_projects]:
+                auth_store.grant_project_access(user.username, target)
+                user.allowed_projects.append(target)
             return
     enforce_project_permission(user, target)
 
@@ -324,10 +326,20 @@ def delete_project_entities(
     project_name: str,
     user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     db: Neo4jManager = Depends(get_db_manager),
+    auth_store: AuthStore = Depends(get_auth_store),
 ):
     enforce_project_permission(user, project_name)
+    if user.role == "operator":
+        owner = auth_store.get_project_owner(project_name)
+        if not owner or owner["ownerUsername"] != user.username.strip().lower():
+            raise HTTPException(
+                status_code=403,
+                detail="Operators can only delete projects they uploaded. Contact your Admin to remove shared or admin-owned projects.",
+            )
     try:
-        return delete_project_graph(db, project_name)
+        res = delete_project_graph(db, project_name)
+        auth_store.delete_project_owner(project_name)
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

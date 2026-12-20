@@ -799,6 +799,7 @@ export function demoUploadFiles(
       projectName,
       description: `Preview project uploaded in Demo Sandbox (${files.length} file${files.length === 1 ? '' : 's'}).`,
       parser: 'demo-browser-parser',
+      uploadedBy: role === 'admin' ? 'demo-admin' : 'demo-operator',
     },
   });
 
@@ -967,4 +968,59 @@ export function demoUploadFiles(
     edgesAdded: newEdges.length,
     limitReached: state.uploadsUsed >= DEMO_MAX_UPLOADS,
   };
+}
+
+/**
+ * Remove an uploaded project from this local Demo Sandbox only.
+ * Never touches live Neo4j or any other user's browser session.
+ * Operators may only delete projects they uploaded (not Admin-owned or built-in sample graphs).
+ */
+export function demoDeleteUploadedProject(role: UserRole, projectName: string): DemoSandboxState {
+  if (role === 'viewer') {
+    throw new Error('Demo Viewer is read-only.');
+  }
+  const target = projectName.trim().toUpperCase();
+  const state = loadDemoState();
+  const sysNode = state.nodes.find(
+    (n) => n.nodeType === 'System' && String(n.properties.projectName ?? n.label).toUpperCase() === target,
+  );
+  if (!sysNode) {
+    throw new Error(`Project "${target}" was not found in your demo session.`);
+  }
+  const uploadedBy = String(sysNode.properties.uploadedBy ?? '');
+  if (!uploadedBy) {
+    throw new Error(`"${target}" is a built-in sample project and cannot be removed here (use Reset Demo instead).`);
+  }
+  if (role === 'operator' && uploadedBy !== 'demo-operator') {
+    throw new Error('Operators can only remove projects they uploaded. Admin-owned projects are protected.');
+  }
+  const removedIds = new Set(
+    state.nodes
+      .filter((n) => String(n.properties.projectName ?? '').toUpperCase() === target)
+      .map((n) => n.id),
+  );
+  state.nodes = state.nodes.filter((n) => !removedIds.has(n.id));
+  state.edges = state.edges.filter((e) => !removedIds.has(e.source) && !removedIds.has(e.target));
+  if (role === 'admin') {
+    state.adminActivity.unshift({
+      id: randomId('evt'),
+      actor: 'demo-admin',
+      role: 'admin',
+      action: `Removed demo project (${removedIds.size} nodes)`,
+      target,
+      ts: Date.now(),
+      silent: true,
+    });
+  } else if (role === 'operator' && state.operatorLinkStatus === 'linked') {
+    state.adminActivity.unshift({
+      id: randomId('evt'),
+      actor: 'demo-operator',
+      role: 'operator',
+      action: `Removed own demo project (${removedIds.size} nodes)`,
+      target,
+      ts: Date.now(),
+    });
+  }
+  saveDemoState(state);
+  return state;
 }

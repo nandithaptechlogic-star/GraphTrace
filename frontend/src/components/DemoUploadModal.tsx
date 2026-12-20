@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
-import { LogIn, UploadCloud, X } from 'lucide-react';
+import { LogIn, Trash2, UploadCloud, X } from 'lucide-react';
 import {
   DEMO_MAX_UPLOADS,
   DEMO_MAX_UPLOAD_BYTES,
   DEMO_MAX_UPLOAD_FILES,
+  demoDeleteUploadedProject,
   demoUploadFiles,
   type DemoSandboxState,
 } from '../demo/demoSandbox';
@@ -39,6 +40,12 @@ export function DemoUploadModal({
   const limitReached = uploadsUsed >= DEMO_MAX_UPLOADS;
   const canUpload = role === 'admin' || role === 'operator';
   const totalBytes = selectedFiles.reduce((sum, f) => sum + f.size, 0);
+  const uploadedProjects = state.nodes
+    .filter((n) => n.nodeType === 'System' && Boolean(n.properties.uploadedBy))
+    .map((n) => ({
+      name: String(n.properties.projectName ?? n.label),
+      uploadedBy: String(n.properties.uploadedBy ?? ''),
+    }));
 
   const handleFileChange = (files: FileList | null) => {
     setError(null);
@@ -185,6 +192,57 @@ export function DemoUploadModal({
                   Cancel
                 </button>
               </div>
+            </div>
+          )}
+
+          {canUpload && uploadedProjects.length > 0 && (
+            <div className="kv-card stack-sm">
+              <div className="kv-title">Your Session Uploads ({uploadedProjects.length})</div>
+              <div className="muted-text" style={{ fontSize: 11 }}>
+                Removals only affect your private demo session — never other users or the live database.
+              </div>
+              <ul className="citation-list">
+                {uploadedProjects.map((proj) => {
+                  const canDelete =
+                    role === 'admin' || (role === 'operator' && proj.uploadedBy === 'demo-operator');
+                  return (
+                    <li
+                      key={proj.name}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}
+                    >
+                      <span>
+                        <strong>{proj.name}</strong>{' '}
+                        <span className="muted-text" style={{ fontSize: 11 }}>
+                          ({proj.uploadedBy === 'demo-admin' ? 'Admin' : 'Operator'})
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-secondary-sm"
+                        disabled={!canDelete}
+                        title={
+                          canDelete
+                            ? `Remove ${proj.name} from your demo session`
+                            : 'Operators cannot remove Admin-owned projects'
+                        }
+                        onClick={() => {
+                          setError(null);
+                          setSuccess(null);
+                          try {
+                            const next = demoDeleteUploadedProject(role, proj.name);
+                            onStateChange(next);
+                            setSuccess(`Removed "${proj.name}" from your demo session.`);
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Unable to remove project.');
+                          }
+                        }}
+                      >
+                        <Trash2 size={11} /> Remove
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           )}
         </div>

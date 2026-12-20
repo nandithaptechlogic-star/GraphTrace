@@ -199,6 +199,16 @@ class AuthStore:
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS project_owners (
+                    project_name TEXT PRIMARY KEY,
+                    owner_username TEXT NOT NULL,
+                    owner_role TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS verification_codes (
                     id TEXT PRIMARY KEY,
                     username TEXT NOT NULL,
@@ -877,6 +887,47 @@ class AuthStore:
             )
             conn.commit()
             return updated
+
+    def set_project_owner(self, project_name: str, owner_username: str, owner_role: str) -> None:
+        """Record the original uploader of a project (INSERT OR IGNORE preserves first owner)."""
+        proj = (project_name or "").strip().upper()
+        if not proj:
+            return
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO project_owners (project_name, owner_username, owner_role, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (proj, owner_username.strip().lower(), owner_role, int(time.time())),
+            )
+            conn.commit()
+
+    def get_project_owner(self, project_name: str) -> Optional[Dict[str, Any]]:
+        proj = (project_name or "").strip().upper()
+        if not proj:
+            return None
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT project_name, owner_username, owner_role, created_at FROM project_owners WHERE project_name = ?",
+                (proj,),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "projectName": row["project_name"],
+            "ownerUsername": row["owner_username"],
+            "ownerRole": row["owner_role"],
+            "createdAt": row["created_at"],
+        }
+
+    def delete_project_owner(self, project_name: str) -> None:
+        proj = (project_name or "").strip().upper()
+        if not proj:
+            return
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM project_owners WHERE project_name = ?", (proj,))
+            conn.commit()
 
     def get_platform_overview(self) -> Dict[str, Any]:
         """Return strictly metadata/counts for website owner (superadmin): NO file, node, or project contents."""
