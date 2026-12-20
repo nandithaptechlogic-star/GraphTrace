@@ -1,4 +1,4 @@
-"""CogniVex FastAPI application entrypoint."""
+"""GraphTrace FastAPI application entrypoint."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ async def lifespan(_app: FastAPI):
 
 _is_local = settings.app_env.lower() == "local"
 app = FastAPI(
-    title="CogniVex Enterprise Knowledge Graph API",
+    title="GraphTrace Knowledge Graph API",
     version="0.1.0",
     lifespan=lifespan,
     docs_url="/docs" if _is_local else None,
@@ -91,7 +91,7 @@ def health():
     db_status = db_manager.check_health()
     return {
         "status": "ok" if db_status.get("connected") else "degraded",
-        "service": "cognivex-backend",
+        "service": "graphtrace-backend",
         "neo4j": db_status,
         "ai_provider": settings.ai_provider,
         "authEnabled": True,
