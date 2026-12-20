@@ -14,5 +14,5 @@ GraphTrace turns COBOL, SQL schemas, TypeScript, JavaScript, Python, Java, and R
 
 ## Links
 - Live App: https://graphtrace-app.vercel.app/
-- Source Code: https://github.com/nandithaptechlogic-star/cognivex
+- Source Code: https://github.com/nandithaptechlogic-star/GraphTrace
 - Sitemap: https://graphtrace-app.vercel.app/sitemap.xml
