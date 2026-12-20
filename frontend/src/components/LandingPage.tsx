@@ -54,55 +54,55 @@ const FLOW_NODES: FlowNode[] = [
   {
     id: 'login-route',
     tier: 'entry',
-    title: 'Customer Portal',
-    subtitle: 'Online banking screen',
+    title: 'GitHub Repo / ZIP',
+    subtitle: 'TS, JS, Python, Java, Rust',
     accent: '#818cf8',
-    summary: 'Customer Portal calls Check Account before reading balances from Accounts Table.',
+    summary: 'Upload a repo, ZIP archive, or folder — GraphTrace parses every module and class into Neo4j.',
     connectedTo: ['check-password', 'users-table'],
   },
   {
     id: 'loan-flow',
     tier: 'entry',
-    title: 'Nightly Billing',
-    subtitle: 'Legacy batch program',
+    title: 'SQL & COBOL Files',
+    subtitle: 'Schemas & legacy programs',
     accent: '#60a5fa',
-    summary: 'Nightly Billing triggers Interest Engine to update Loans Table.',
+    summary: 'Drop in SQL DDL or COBOL sources to map tables, columns, and program calls automatically.',
     connectedTo: ['rate-calc', 'loans-table'],
   },
   {
     id: 'check-password',
     tier: 'logic',
-    title: 'Check Account',
-    subtitle: 'Verifies customer access',
+    title: 'Modules & Classes',
+    subtitle: 'Parsed symbols & imports',
     accent: '#34d399',
-    summary: 'Check Account verifies permissions for Customer Portal using Accounts Table.',
+    summary: 'Every file, class, function, and import edge is stored in Neo4j for instant visual exploration.',
     connectedTo: ['login-route', 'users-table'],
   },
   {
     id: 'rate-calc',
     tier: 'logic',
-    title: 'Interest Engine',
-    subtitle: 'Calculates monthly rate',
+    title: 'Tables & Columns',
+    subtitle: 'Foreign keys & lineage',
     accent: '#2dd4bf',
-    summary: 'Interest Engine calculates charges for Nightly Billing across Accounts Table and Loans Table.',
+    summary: 'Database tables and columns connect directly to the code modules that read or write them.',
     connectedTo: ['loan-flow', 'loans-table', 'users-table'],
   },
   {
     id: 'users-table',
     tier: 'data',
-    title: 'Accounts Table',
-    subtitle: 'Balances & status',
+    title: 'Impact Analysis',
+    subtitle: 'Upstream & downstream blast',
     accent: '#fbbf24',
-    summary: 'Accounts Table is shared by both Customer Portal and Nightly Billing via Interest Engine.',
+    summary: 'Click any node to see every caller, module, and table affected before you edit a line of code.',
     connectedTo: ['login-route', 'check-password', 'rate-calc'],
   },
   {
     id: 'loans-table',
     tier: 'data',
-    title: 'Loans Table',
-    subtitle: 'Rates & due amounts',
+    title: 'Grounded AI Answer',
+    subtitle: 'Cited with file & line',
     accent: '#f472b6',
-    summary: 'Loans Table stores loan balances recalculated by Interest Engine.',
+    summary: 'Ask plain-English questions and get answers backed strictly by real Neo4j graph paths.',
     connectedTo: ['loan-flow', 'rate-calc'],
   },
 ];
@@ -399,9 +399,9 @@ function CodeMapPreview() {
   };
 
   const tiers: Array<{ key: FlowNode['tier']; label: string }> = [
-    { key: 'entry', label: 'Screens & Routes' },
-    { key: 'logic', label: 'Functions' },
-    { key: 'data', label: 'Database Tables' },
+    { key: 'entry', label: '1. Inputs' },
+    { key: 'logic', label: '2. Knowledge Graph' },
+    { key: 'data', label: '3. Insights' },
   ];
 
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -443,7 +443,7 @@ function CodeMapPreview() {
 
       <div className="gd-header">
         <div className="gd-heading-group">
-          <span className="gd-title">Interactive connection map</span>
+          <span className="gd-title">How GraphTrace works</span>
           <span className="gd-subtitle">Hover or click any block to trace links</span>
         </div>
       </div>
