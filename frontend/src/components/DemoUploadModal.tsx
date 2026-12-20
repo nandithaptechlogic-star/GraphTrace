@@ -31,6 +31,8 @@ export function DemoUploadModal({
   const [projectName, setProjectName] = useState('MY_DEMO_APP');
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadDone, setUploadDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -75,6 +77,8 @@ export function DemoUploadModal({
       return;
     }
     setBusy(true);
+    setUploadDone(false);
+    setUploadProgress(22);
     try {
       const payload = await Promise.all(
         selectedFiles.map(async (f) => ({
@@ -83,14 +87,24 @@ export function DemoUploadModal({
           content: await f.text(),
         })),
       );
+      setUploadProgress(68);
+      await new Promise((resolve) => window.setTimeout(resolve, 260));
       const result = demoUploadFiles(role, projectName, payload);
+      setUploadProgress(100);
+      setUploadDone(true);
       onStateChange(result.nextState);
       setSelectedFiles([]);
       if (inputRef.current) inputRef.current.value = '';
       setSuccess(
         `Added "${result.projectName}" to your preview graph (+${result.nodesAdded} nodes, +${result.edgesAdded} edges).`,
       );
+      window.setTimeout(() => {
+        setUploadDone(false);
+        setUploadProgress(0);
+      }, 1400);
     } catch (err) {
+      setUploadProgress(0);
+      setUploadDone(false);
       setError(err instanceof Error ? err.message : 'Unable to process demo upload.');
     } finally {
       setBusy(false);
@@ -182,11 +196,23 @@ export function DemoUploadModal({
               <div className="action-row" style={{ gap: 8, marginTop: 4 }}>
                 <button
                   type="button"
-                  className="btn-primary-sm"
+                  className={`btn-primary-sm upload-progress-btn ${busy ? 'is-uploading' : ''} ${uploadDone ? 'is-done' : ''}`}
                   disabled={busy || selectedFiles.length === 0}
                   onClick={() => void handleUpload()}
                 >
-                  <UploadCloud size={13} /> {busy ? 'Parsing...' : 'Build Preview Graph'}
+                  <span
+                    className="upload-progress-fill"
+                    aria-hidden="true"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                  <span className="upload-progress-label">
+                    <UploadCloud size={13} />{' '}
+                    {uploadDone
+                      ? 'Uploaded!'
+                      : busy
+                        ? `Parsing… ${uploadProgress}%`
+                        : 'Build Preview Graph'}
+                  </span>
                 </button>
                 <button type="button" className="btn-secondary-sm" onClick={onClose}>
                   Cancel

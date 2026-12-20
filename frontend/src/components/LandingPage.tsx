@@ -549,6 +549,39 @@ export function LandingPage({
   const [authDialogMode, setAuthDialogMode] = useState<'login' | 'register' | null>(null);
   const [demoDialogOpen, setDemoDialogOpen] = useState(false);
   const [activeFeatureId, setActiveFeatureId] = useState<string>(KEY_FEATURES[0].id);
+  const [themeSquashTick, setThemeSquashTick] = useState(0);
+  const featureTrackRef = useRef<HTMLDivElement | null>(null);
+  const [glideStyle, setGlideStyle] = useState<{ top: number; height: number; ready: boolean }>({
+    top: 0,
+    height: 72,
+    ready: false,
+  });
+
+  useEffect(() => {
+    const track = featureTrackRef.current;
+    if (!track) return;
+    const activeBtn = track.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!activeBtn) return;
+    setGlideStyle({
+      top: activeBtn.offsetTop,
+      height: activeBtn.offsetHeight,
+      ready: true,
+    });
+  }, [activeFeatureId]);
+
+  const handleMagneticMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType !== 'mouse') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const dx = ((e.clientX - rect.left) / rect.width - 0.5) * 14;
+    const dy = ((e.clientY - rect.top) / rect.height - 0.5) * 10;
+    e.currentTarget.style.setProperty('--mag-x', `${dx.toFixed(1)}px`);
+    e.currentTarget.style.setProperty('--mag-y', `${dy.toFixed(1)}px`);
+  };
+
+  const handleMagneticLeave = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.currentTarget.style.setProperty('--mag-x', '0px');
+    e.currentTarget.style.setProperty('--mag-y', '0px');
+  };
 
   const handleStartDemo = (role: UserRole) => {
     loadDemoState();
@@ -627,11 +660,15 @@ export function LandingPage({
               {health === null ? 'Waking backend...' : health.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
             </span>
             <button
+              key={themeSquashTick}
               type="button"
-              className="icon-btn glass-icon-btn"
+              className={`icon-btn glass-icon-btn theme-squash-btn ${themeSquashTick > 0 ? 'is-squashing' : ''}`}
               aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
               title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              onClick={onToggleTheme}
+              onClick={() => {
+                setThemeSquashTick((t) => t + 1);
+                onToggleTheme();
+              }}
             >
               {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
             </button>
@@ -659,7 +696,9 @@ export function LandingPage({
             <div className="hero-actions hero-actions-centered">
               <button
                 type="button"
-                className="site-cta-btn glass-cta-primary"
+                className="site-cta-btn glass-cta-primary magnetic-btn"
+                onPointerMove={handleMagneticMove}
+                onPointerLeave={handleMagneticLeave}
                 onClick={() => setAuthDialogMode('login')}
               >
                 <span>Login</span>
@@ -706,7 +745,22 @@ export function LandingPage({
               </div>
             </div>
 
-            <div className="features-track-col" role="tablist" aria-label="GraphTrace capabilities">
+            <div
+              ref={featureTrackRef}
+              className="features-track-col has-glide-pill"
+              role="tablist"
+              aria-label="GraphTrace capabilities"
+            >
+              {glideStyle.ready && (
+                <span
+                  className="feature-glide-pill"
+                  aria-hidden="true"
+                  style={{
+                    transform: `translateY(${glideStyle.top}px)`,
+                    height: `${glideStyle.height}px`,
+                  }}
+                />
+              )}
               {KEY_FEATURES.map((feat) => {
                 const Icon = feat.icon;
                 const active = feat.id === activeFeatureId;
