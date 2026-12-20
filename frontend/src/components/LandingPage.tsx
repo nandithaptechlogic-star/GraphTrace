@@ -420,7 +420,7 @@ function CodeMapPreview() {
           <span />
           <span />
         </div>
-        <span className="gd-window-path">cognivex / sample-preview</span>
+        <span className="gd-window-path">graphtrace / sample-preview</span>
         <div className="gd-toggle-group" role="tablist" aria-label="Diagram display mode">
           <button
             type="button"
@@ -599,7 +599,7 @@ export function LandingPage({
                 <circle cx="15" cy="14" r="2.2" fill="currentColor" />
               </svg>
             </div>
-            <span className="brand-title">CogniVex</span>
+            <span className="brand-title">GraphTrace</span>
           </div>
 
           <nav className="glass-nav-links" aria-label="Primary navigation">
@@ -755,7 +755,7 @@ export function LandingPage({
         </main>
 
         <footer className="glass-footer-strip">
-          <span>CogniVex</span>
+          <span>GraphTrace by CogniVex</span>
           <span>Visual code &amp; database explorer</span>
         </footer>
       </div>
@@ -844,7 +844,7 @@ export function LandingPage({
           >
             <div className="auth-popup-head">
               <div className="brand-block">
-                <span className="brand-title">CogniVex</span>
+                <span className="brand-title">GraphTrace</span>
               </div>
               <button
                 type="button"
