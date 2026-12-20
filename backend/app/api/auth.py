@@ -358,7 +358,8 @@ def register_account(
             display_name=normalized["displayName"],
             role=normalized["role"],
             password=payload.password,
-            allowed_projects=["*"],
+            # New self-registered operators start without wildcard access until granted/linked by an admin.
+            allowed_projects=[] if normalized["role"] == "operator" else ["*"],
             email=normalized["email"] or None,
             phone=normalized["phone"] or None,
             email_verified=bool(normalized["email"] and email_delivery_is_configured(settings)),

@@ -14,10 +14,12 @@ from fastapi.staticfiles import StaticFiles
 from app.api.admin import router as admin_router
 from app.api.ai import router as ai_router
 from app.api.auth import router as auth_router
+from app.api.collab import router as collab_router
 from app.api.graph import router as graph_router
 from app.api.impact import router as impact_router
 from app.api.ingest import router as ingest_router
 from app.auth.service import get_auth_store
+from app.collab.store import get_collab_store
 from app.config import get_settings
 from app.db.neo4j_client import DatabaseUnavailableError, Neo4jManager
 from app.security import RateLimitAndSecurityMiddleware
@@ -36,6 +38,7 @@ async def lifespan(_app: FastAPI):
     for warning in settings.get_security_warnings():
         logging.getLogger("cognivex.security").warning("SECURITY CONFIG: %s", warning)
     get_auth_store(settings)
+    get_collab_store(settings)
     db_manager.provision_reader_account()
     yield
     db_manager.close()
@@ -68,6 +71,7 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(collab_router)
 app.include_router(ingest_router)
 app.include_router(graph_router)
 app.include_router(ai_router)
