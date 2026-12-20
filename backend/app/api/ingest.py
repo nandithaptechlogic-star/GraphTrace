@@ -308,7 +308,15 @@ def delete_project_entities(
 def list_ingest_jobs(
     user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
 ):
-    return {"jobs": ingest_job_manager.list_jobs()}
+    jobs = ingest_job_manager.list_jobs()
+    if "*" not in user.allowed_projects:
+        allowed = {p.upper() for p in user.allowed_projects}
+        jobs = [
+            j
+            for j in jobs
+            if (j.get("projectName") or "").upper() in allowed or j.get("createdBy") == user.username
+        ]
+    return {"jobs": jobs}
 
 
 @router.get("/jobs/{job_id}")
@@ -317,9 +325,12 @@ def get_ingest_job(
     user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
 ):
     try:
-        return ingest_job_manager.get_job(job_id)
+        job = ingest_job_manager.get_job(job_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if job.get("createdBy") != user.username:
+        enforce_project_permission(user, job.get("projectName"))
+    return job
 
 
 @router.post("/jobs/{job_id}/cancel", dependencies=[Depends(verify_ingest_key)])

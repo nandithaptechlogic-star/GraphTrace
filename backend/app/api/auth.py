@@ -361,8 +361,8 @@ def register_account(
             display_name=normalized["displayName"],
             role=normalized["role"],
             password=payload.password,
-            # Self-registered company admins and operators start with NO wildcard access to other tenants' projects.
-            allowed_projects=[] if normalized["role"] in ("operator", "admin") else ["*"],
+            # All self-registered accounts (viewer, operator, company admin) start with NO access to other tenants' projects.
+            allowed_projects=[],
             email=normalized["email"] or None,
             phone=normalized["phone"] or None,
             company=payload.company or None,
