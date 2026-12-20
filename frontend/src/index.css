@@ -146,13 +146,13 @@ body,
 }
 
 .topbar-ask {
-  flex: 0 1 180px;
-  min-width: 140px;
-  max-width: 190px;
+  flex: 0 1 320px;
+  min-width: 240px;
+  max-width: 340px;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 3px;
+  padding: 2px 4px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface-alt);
