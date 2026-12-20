@@ -16,7 +16,7 @@ IMPACT_REL_TYPES = [
 ONE_HOP_EDGE_LIMIT = 500
 
 STATIC_DISCLAIMER = (
-    "Static dependency analysis reflects structural relationships extracted from COBOL source code. "
+    "Static dependency analysis reflects structural relationships extracted from ingested source code and database schemas. "
     "It identifies potentially impacted components for engineering review and does not prove a runtime failure will occur."
 )
 

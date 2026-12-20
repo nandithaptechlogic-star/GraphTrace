@@ -162,16 +162,33 @@ class GeminiProvider(AIProvider):
         }
         if json_mode:
             payload["generationConfig"]["responseMimeType"] = "application/json"
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
-                resp = await client.post(url, headers={"x-goog-api-key": self.api_key}, json=payload)
-                resp.raise_for_status()
-                body = resp.json()
-        except httpx.TimeoutException as exc:
-            raise AIProviderError(f"Gemini timed out after {self.timeout_sec}s.") from exc
-        except httpx.HTTPError as exc:
-            safe_msg = str(exc).replace(self.api_key, "<REDACTED>")
-            raise AIProviderError(f"Gemini request failed: {safe_msg}") from exc
+        fallback_models = [self.model]
+        if self.model != "gemini-2.5-flash":
+            fallback_models.append("gemini-2.5-flash")
+
+        last_err: Exception | None = None
+        body: Dict[str, Any] = {}
+        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
+            for candidate_model in fallback_models:
+                candidate_url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent"
+                try:
+                    resp = await client.post(candidate_url, headers={"x-goog-api-key": self.api_key}, json=payload)
+                    if resp.status_code in (404, 503) and candidate_model != fallback_models[-1]:
+                        continue
+                    resp.raise_for_status()
+                    body = resp.json()
+                    break
+                except httpx.TimeoutException as exc:
+                    last_err = AIProviderError(f"Gemini timed out after {self.timeout_sec}s.")
+                    if candidate_model == fallback_models[-1]:
+                        raise last_err from exc
+                except httpx.HTTPError as exc:
+                    safe_msg = str(exc).replace(self.api_key, "<REDACTED>")
+                    last_err = AIProviderError(f"Gemini request failed: {safe_msg}")
+                    if candidate_model == fallback_models[-1]:
+                        raise last_err from exc
+            else:
+                raise last_err or AIProviderError("Gemini request failed.")
 
         try:
             parts = body["candidates"][0]["content"]["parts"]

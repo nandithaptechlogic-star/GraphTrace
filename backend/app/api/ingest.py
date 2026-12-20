@@ -118,8 +118,9 @@ async def ingest_uploaded_files(
     user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
+    auth_store: AuthStore = Depends(get_auth_store),
 ):
-    enforce_project_permission(user, system_name)
+    _claim_or_enforce_project(user, system_name, db, auth_store)
     if not files:
         raise HTTPException(status_code=400, detail="Upload at least one .cbl, .cob, .cpy, .sql, or .ddl file.")
     if len(files) > MAX_UPLOAD_FILES:
@@ -230,9 +231,10 @@ async def ingest_project_zip(
     user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
+    auth_store: AuthStore = Depends(get_auth_store),
 ):
     fname = Path(file.filename or "project.zip").name
-    enforce_project_permission(user, system_name or Path(fname).stem)
+    _claim_or_enforce_project(user, system_name or Path(fname).stem, db, auth_store)
     if Path(fname).suffix.lower() != ".zip":
         raise HTTPException(status_code=400, detail="Upload a .zip archive file.")
 
@@ -277,8 +279,9 @@ def ingest_mariadb_database(
     payload: MariaDBIngestRequest,
     user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     db: Neo4jManager = Depends(get_db_manager),
+    auth_store: AuthStore = Depends(get_auth_store),
 ):
-    enforce_project_permission(user, payload.system_name or f"{payload.database}-DATABASE")
+    _claim_or_enforce_project(user, payload.system_name or f"{payload.database}-DATABASE", db, auth_store)
     try:
         return ingest_mariadb_schema(
             db=db,
@@ -378,11 +381,12 @@ async def submit_zip_ingest_job(
     user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
+    auth_store: AuthStore = Depends(get_auth_store),
 ):
     fname = file.filename or "project.zip"
     if not fname.lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="Only .zip archives are accepted on this endpoint.")
-    enforce_project_permission(user, system_name or Path(fname).stem)
+    _claim_or_enforce_project(user, system_name or Path(fname).stem, db, auth_store)
 
     total = 0
     tmp_file = tempfile.NamedTemporaryFile(prefix="cognivex_async_zip_", suffix=".zip", delete=False)
