@@ -7,11 +7,16 @@ import {
   FolderGit2,
   MessageSquare,
   Moon,
+  Play,
+  Shield,
   Sun,
+  UserCheck,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
-import type { AuthUser, HealthResponse } from '../types/graph';
+import { getDemoUser, loadDemoState, setActiveDemoRole } from '../demo/demoSandbox';
+import type { AuthUser, HealthResponse, UserRole } from '../types/graph';
 import { AuthPortal } from './AuthPortal';
 import type { ThemeMode } from './GraphCanvas';
 
@@ -544,16 +549,27 @@ export function LandingPage({
   onAuthenticated,
 }: LandingPageProps) {
   const [authDialogMode, setAuthDialogMode] = useState<'login' | 'register' | null>(null);
+  const [demoDialogOpen, setDemoDialogOpen] = useState(false);
   const [activeFeatureId, setActiveFeatureId] = useState<string>(KEY_FEATURES[0].id);
 
+  const handleStartDemo = (role: UserRole) => {
+    loadDemoState();
+    setActiveDemoRole(role);
+    setDemoDialogOpen(false);
+    onAuthenticated(getDemoUser(role), null);
+  };
+
   useEffect(() => {
-    if (!authDialogMode) return;
+    if (!authDialogMode && !demoDialogOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setAuthDialogMode(null);
+      if (e.key === 'Escape') {
+        setAuthDialogMode(null);
+        setDemoDialogOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [authDialogMode]);
+  }, [authDialogMode, demoDialogOpen]);
 
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
@@ -655,6 +671,13 @@ export function LandingPage({
               >
                 <UserPlus size={14} /> Create account
               </button>
+              <button
+                type="button"
+                className="glass-cta-secondary hero-secondary-btn"
+                onClick={() => setDemoDialogOpen(true)}
+              >
+                <Play size={14} /> Try Demo
+              </button>
             </div>
 
             <div className="glass-hero-stage">
@@ -736,6 +759,79 @@ export function LandingPage({
           <span>Visual code &amp; database explorer</span>
         </footer>
       </div>
+
+      {demoDialogOpen && (
+        <div className="auth-popup-backdrop" onClick={() => setDemoDialogOpen(false)}>
+          <div
+            className="auth-popup-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="demo-dialog-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="auth-popup-head">
+              <div className="brand-block">
+                <span className="brand-title" id="demo-dialog-title">Choose Demo Role</span>
+              </div>
+              <button
+                type="button"
+                className="icon-btn glass-icon-btn"
+                aria-label="Close demo selector"
+                onClick={() => setDemoDialogOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="muted-text" style={{ fontSize: 13, marginBottom: 14 }}>
+              Isolated per-device sandbox synced across tabs on this laptop — never touches the live database.
+            </p>
+            <div className="stack-sm">
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                style={{ justifyContent: 'flex-start', padding: '12px 14px', gap: 10, textAlign: 'left' }}
+                onClick={() => handleStartDemo('admin')}
+              >
+                <Shield size={16} />
+                <span>
+                  <strong>Admin</strong>
+                  <span className="muted-text" style={{ display: 'block', fontSize: 12 }}>
+                    Share links, request operator links, silent edits &amp; activity log
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                style={{ justifyContent: 'flex-start', padding: '12px 14px', gap: 10, textAlign: 'left' }}
+                onClick={() => handleStartDemo('operator')}
+              >
+                <Users size={16} />
+                <span>
+                  <strong>Operator</strong>
+                  <span className="muted-text" style={{ display: 'block', fontSize: 12 }}>
+                    Accept/decline admin links &amp; edit shared nodes independently
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                style={{ justifyContent: 'flex-start', padding: '12px 14px', gap: 10, textAlign: 'left' }}
+                onClick={() => handleStartDemo('viewer')}
+              >
+                <UserCheck size={16} />
+                <span>
+                  <strong>Viewer</strong>
+                  <span className="muted-text" style={{ display: 'block', fontSize: 12 }}>
+                    Read-only graph exploration, impact analysis &amp; sample queries
+                  </span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {authDialogMode && (
         <div className="auth-popup-backdrop" onClick={() => setAuthDialogMode(null)}>

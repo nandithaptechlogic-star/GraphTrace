@@ -677,17 +677,18 @@ describe('CogniVex App UI & State Regression Suite', () => {
     expect(screen.queryByTestId('graph-minimap')).not.toBeInTheDocument();
   });
 
-  it('supports isolated 3-role browser Demo Sandbox without calling live DB backend', async () => {
+  it('supports isolated 3-role browser Demo Sandbox from Landing Page Try Demo button', async () => {
     localStorage.clear();
     const demoSpy = vi.spyOn(api, 'demoLogin');
     const overviewSpy = vi.spyOn(api, 'overview');
 
     render(<App />);
-    const loginBtns = await screen.findAllByRole('button', { name: /^Login$/i });
-    fireEvent.click(loginBtns[0]);
-    expect(await screen.findByRole('button', { name: /^Demo Viewer$/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Demo Operator$/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^Demo Admin$/i }));
+    const tryDemoBtn = await screen.findByRole('button', { name: /^Try Demo$/i });
+    fireEvent.click(tryDemoBtn);
+    const dialog = await screen.findByRole('dialog', { name: /Choose Demo Role/i });
+    expect(within(dialog).getByRole('button', { name: /^Viewer\b/i })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /^Operator\b/i })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Admin\b/i }));
 
     expect(await screen.findByRole('button', { name: /Demo Sandbox/i })).toBeInTheDocument();
     expect(demoSpy).not.toHaveBeenCalled();
