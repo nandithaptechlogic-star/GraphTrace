@@ -134,22 +134,26 @@ export default function App() {
   const [liveCollabOpen, setLiveCollabOpen] = useState(false);
   const [ownerOverviewOpen, setOwnerOverviewOpen] = useState(false);
   const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
-  const [unauthView, setUnauthView] = useState<'landing' | 'login' | 'register'>(() => {
+  const [unauthView, setUnauthView] = useState<'landing' | 'login' | 'register' | 'notfound'>(() => {
+    const p = window.location.pathname.replace(/\/+$/, '') || '/';
     const h = window.location.hash.toLowerCase();
     if (h === '#/login' || h === '#login') return 'login';
     if (h === '#/signup' || h === '#signup' || h === '#/register') return 'register';
+    if (p !== '/' && p !== '/index.html') return 'notfound';
+    if (h && h !== '#' && h !== '#/' && h !== '#/workspace') return 'notfound';
     return 'landing';
   });
 
   useEffect(() => {
     const syncHash = () => {
+      const p = window.location.pathname.replace(/\/+$/, '') || '/';
       const h = window.location.hash.toLowerCase();
       if (h === '#/login' || h === '#login') {
         setUnauthView('login');
       } else if (h === '#/signup' || h === '#signup' || h === '#/register') {
         setUnauthView('register');
-      } else if (h === '' || h === '#') {
-        setUnauthView('landing');
+      } else if (h === '' || h === '#' || h === '#/') {
+        setUnauthView(p !== '/' && p !== '/index.html' ? 'notfound' : 'landing');
         if (getActiveDemoRole()) {
           setActiveDemoRole(null);
           setDemoCollabOpen(false);
@@ -163,6 +167,8 @@ export default function App() {
           setImpactData(null);
           setAiResponse(null);
         }
+      } else if (h !== '#/workspace') {
+        setUnauthView('notfound');
       }
     };
     window.addEventListener('hashchange', syncHash);
@@ -819,6 +825,36 @@ export default function App() {
       }
     };
 
+    if (unauthView === 'notfound') {
+      return (
+        <div className="site-shell" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+          <div className="modal-card" style={{ maxWidth: 440, textAlign: 'center', gap: 12 }}>
+            <div style={{ fontSize: 44, fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--accent)' }}>404</div>
+            <h1 style={{ margin: 0, fontSize: 22 }}>Page not found</h1>
+            <p className="muted-text" style={{ margin: 0, fontSize: 14 }}>
+              The page you requested does not exist on GraphTrace.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginTop: 6 }}>
+              <button
+                type="button"
+                className="btn-primary-sm"
+                onClick={() => {
+                  try {
+                    window.history.replaceState(null, '', '/');
+                  } catch {
+                    // ignore
+                  }
+                  setUnauthView('landing');
+                }}
+              >
+                Back to Home
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     if (unauthView !== 'landing') {
       return (
         <AuthPage
@@ -949,6 +985,11 @@ export default function App() {
                   setDetails(null);
                   setImpactData(null);
                   setAiResponse(null);
+                  try {
+                    window.history.replaceState(null, '', '/');
+                  } catch {
+                    // ignore
+                  }
                   setAuthModalOpen(true);
                 }}
               >
@@ -1373,6 +1414,11 @@ export default function App() {
               setDetails(null);
               setImpactData(null);
               setAiResponse(null);
+              try {
+                window.history.replaceState(null, '', '/');
+              } catch {
+                // ignore
+              }
               setAuthModalOpen(true);
             }}
             onClose={() => setDemoCollabOpen(false)}
@@ -1398,6 +1444,11 @@ export default function App() {
               setDetails(null);
               setImpactData(null);
               setAiResponse(null);
+              try {
+                window.history.replaceState(null, '', '/');
+              } catch {
+                // ignore
+              }
               setAuthModalOpen(true);
             }}
             onClose={() => setDemoUploadOpen(false)}

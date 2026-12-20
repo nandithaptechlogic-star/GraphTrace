@@ -1,0 +1,18 @@
+# GraphTrace
+
+> Interactive Code & Database Knowledge Graph Explorer built by Nanditha P.
+
+GraphTrace turns COBOL, SQL schemas, TypeScript, JavaScript, Python, Java, and Rust repositories into an interactive Neo4j knowledge graph with visual upstream/downstream impact analysis and plain-English GraphRAG answers powered by Gemini AI.
+
+## Key Features
+- Interactive graph exploration with Cytoscape.js layouts, filtering, grouping, and abstraction zoom levels
+- Upstream and downstream change-impact analysis with exact file and line citations
+- Natural-language Q&A backed by Neo4j graph evidence
+- GitHub repository, ZIP archive, and local code/SQL/COBOL file ingestion
+- Role-based access control (Admin, Operator, Viewer) with opt-in Admin-Operator linking and Brevo email OTP verification
+- Isolated browser-based Demo Sandbox with no login required and limited in-browser file upload preview
+
+## Links
+- Live App: https://graphtrace-app.vercel.app/
+- Source Code: https://github.com/nandithaptechlogic-star/cognivex
+- Sitemap: https://graphtrace-app.vercel.app/sitemap.xml
