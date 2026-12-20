@@ -44,7 +44,7 @@ export const AUTH_ROLE_OPTIONS: Array<{
     role: 'admin',
     title: 'Administrator',
     accountHint: 'admin',
-    summary: 'Full workspace control, user access, and system checks (requires an admin invite code).',
+    summary: 'Full workspace control, team access, and project ownership.',
   },
 ];
 
