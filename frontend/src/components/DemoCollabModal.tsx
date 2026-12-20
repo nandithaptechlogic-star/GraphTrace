@@ -14,6 +14,7 @@ import {
 import {
   DEMO_MAX_EDITS,
   DEMO_MAX_QUERIES,
+  DEMO_MAX_UPLOADS,
   demoAdminCreateShareLink,
   demoAdminRevokeOperator,
   demoAdminRevokeShareLink,
@@ -30,6 +31,7 @@ interface DemoCollabModalProps {
   state: DemoSandboxState;
   onStateChange: (next: DemoSandboxState) => void;
   onReset: () => void;
+  onSignInContinue: () => void;
   onClose: () => void;
 }
 
@@ -39,6 +41,7 @@ export function DemoCollabModal({
   state,
   onStateChange,
   onReset,
+  onSignInContinue,
   onClose,
 }: DemoCollabModalProps) {
   const [selectedNodeId, setSelectedNodeId] = useState(state.nodes[1]?.id ?? state.nodes[0]?.id ?? '');
@@ -95,6 +98,7 @@ export function DemoCollabModal({
             Private preview workspace using sample data. All changes stay within your session.
             Limits: <strong>{state.queriesUsed}/{DEMO_MAX_QUERIES}</strong> queries &bull;{' '}
             <strong>{state.editsUsed}/{DEMO_MAX_EDITS}</strong> edits &bull;{' '}
+            <strong>{state.uploadsUsed ?? 0}/{DEMO_MAX_UPLOADS}</strong> uploads &bull;{' '}
             <button
               type="button"
               className="inline-link-btn"
@@ -109,9 +113,16 @@ export function DemoCollabModal({
           </div>
 
           {error && <div className="error-box">{error}</div>}
-          {(state.queriesUsed >= DEMO_MAX_QUERIES || state.editsUsed >= DEMO_MAX_EDITS) && (
-            <div className="info-banner" style={{ fontSize: 12 }}>
-              <strong>Enjoyed the demo?</strong> Continue with your own live workspace by signing in or creating an account via <strong>Exit Demo</strong>.
+          {(state.queriesUsed >= DEMO_MAX_QUERIES ||
+            state.editsUsed >= DEMO_MAX_EDITS ||
+            (state.uploadsUsed ?? 0) >= DEMO_MAX_UPLOADS) && (
+            <div className="info-banner" style={{ fontSize: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span>
+                <strong>Enjoyed the demo?</strong> Sign in or create an account to continue with your own live workspace.
+              </span>
+              <button type="button" className="btn-primary-sm" onClick={onSignInContinue}>
+                Sign In &amp; Continue
+              </button>
             </div>
           )}
           {notice && <div className="info-banner">{notice}</div>}

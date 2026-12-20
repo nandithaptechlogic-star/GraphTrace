@@ -17,6 +17,9 @@ export const DEMO_ACTIVE_ROLE_KEY = 'cognivex-demo-active-role';
 export const DEMO_SYNC_CHANNEL = 'cognivex-demo-sync';
 export const DEMO_MAX_QUERIES = 25;
 export const DEMO_MAX_EDITS = 50;
+export const DEMO_MAX_UPLOADS = 2;
+export const DEMO_MAX_UPLOAD_FILES = 5;
+export const DEMO_MAX_UPLOAD_BYTES = 100 * 1024; // 100 KB total in-browser preview cap
 export const DEMO_TIMEOUT_MS = 30 * 60 * 1000;
 
 export interface DemoShareLink {
@@ -44,6 +47,7 @@ export interface DemoSandboxState {
   expiresAt: number;
   queriesUsed: number;
   editsUsed: number;
+  uploadsUsed: number;
   nodes: GraphNode[];
   edges: GraphEdge[];
   // Strictly opt-in Admin-Operator linking state
@@ -204,6 +208,7 @@ export function createFreshDemoState(): DemoSandboxState {
     expiresAt: now + DEMO_TIMEOUT_MS,
     queriesUsed: 0,
     editsUsed: 0,
+    uploadsUsed: 0,
     nodes: buildInitialNodes(),
     edges: buildInitialEdges(),
     operatorLinkStatus: 'unlinked',
@@ -253,7 +258,10 @@ export function loadDemoState(): DemoSandboxState {
     if (raw) {
       const parsed = JSON.parse(raw) as DemoSandboxState;
       if (parsed && parsed.expiresAt > Date.now() && Array.isArray(parsed.nodes)) {
-        return parsed;
+        return {
+          ...parsed,
+          uploadsUsed: typeof parsed.uploadsUsed === 'number' ? parsed.uploadsUsed : 0,
+        };
       }
     }
   } catch {
@@ -702,4 +710,261 @@ export function demoEditNodeNote(role: UserRole, nodeId: string, newNote: string
   }
   saveDemoState(state);
   return state;
+}
+
+export interface DemoUploadedFile {
+  name: string;
+  content: string;
+  size: number;
+}
+
+export interface DemoUploadResult {
+  nextState: DemoSandboxState;
+  projectName: string;
+  nodesAdded: number;
+  edgesAdded: number;
+  limitReached: boolean;
+}
+
+const ALLOWED_DEMO_EXT = /\.(ts|tsx|js|jsx|py|sql|cbl|cob|java|json|md|txt)$/i;
+
+function sanitizeProjectKey(raw: string): string {
+  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+  return (cleaned || 'MY_DEMO_APP').slice(0, 32);
+}
+
+/**
+ * Lightweight, strictly client-side file parser for Demo Admin / Operator uploads.
+ * Never calls backend APIs or writes to the live Neo4j database.
+ */
+export function demoUploadFiles(
+  role: UserRole,
+  rawProjectName: string,
+  files: DemoUploadedFile[],
+): DemoUploadResult {
+  if (role === 'viewer') {
+    throw new Error('Demo Viewer is read-only. Switch to Demo Operator or Demo Admin to try uploading files.');
+  }
+  const state = loadDemoState();
+  const used = state.uploadsUsed ?? 0;
+  if (used >= DEMO_MAX_UPLOADS) {
+    throw new Error(
+      `Enjoyed the demo? You've reached the ${DEMO_MAX_UPLOADS}-upload demo limit. Sign in or create an account to continue uploading full projects.`,
+    );
+  }
+  if (files.length === 0) {
+    throw new Error('Select at least one code or schema file to upload.');
+  }
+  if (files.length > DEMO_MAX_UPLOAD_FILES) {
+    throw new Error(`Demo upload supports up to ${DEMO_MAX_UPLOAD_FILES} files per upload. Sign in to ingest full repositories.`);
+  }
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  if (totalBytes > DEMO_MAX_UPLOAD_BYTES) {
+    throw new Error(
+      `Demo upload cap is ${Math.round(DEMO_MAX_UPLOAD_BYTES / 1024)} KB total. Sign in to upload larger projects and ZIP archives.`,
+    );
+  }
+  const bad = files.find((f) => !ALLOWED_DEMO_EXT.test(f.name));
+  if (bad) {
+    throw new Error(`Unsupported file type "${bad.name}". Supported: .ts, .tsx, .js, .jsx, .py, .sql, .cbl, .cob, .java, .json, .md, .txt`);
+  }
+
+  const projectName = sanitizeProjectKey(rawProjectName);
+  const existingNodeIds = new Set(state.nodes.map((n) => n.id));
+  const existingEdgeIds = new Set(state.edges.map((e) => e.id));
+  const newNodes: GraphNode[] = [];
+  const newEdges: GraphEdge[] = [];
+
+  const pushNode = (node: GraphNode) => {
+    if (!existingNodeIds.has(node.id)) {
+      existingNodeIds.add(node.id);
+      newNodes.push(node);
+    }
+  };
+  const pushEdge = (source: string, target: string, type: string) => {
+    const id = `demo-e:${source}->${type}->${target}`;
+    if (!existingEdgeIds.has(id) && source !== target) {
+      existingEdgeIds.add(id);
+      newEdges.push({ id, source, target, type, properties: {} });
+    }
+  };
+
+  const sysId = `sys:${projectName}`;
+  pushNode({
+    id: sysId,
+    label: projectName,
+    nodeType: 'System',
+    properties: {
+      name: projectName,
+      projectName,
+      description: `Preview project uploaded in Demo Sandbox (${files.length} file${files.length === 1 ? '' : 's'}).`,
+      parser: 'demo-browser-parser',
+    },
+  });
+
+  const fileNodeByStem = new Map<string, string>();
+  const fileImports: Array<{ sourceId: string; targetToken: string }> = [];
+  let symbolsAdded = 0;
+  const MAX_SYMBOLS = 20;
+
+  for (const file of files) {
+    const baseName = file.name.split(/[\\/]/).pop() || file.name;
+    const stem = baseName.replace(/\.[^.]+$/, '');
+    const lower = baseName.toLowerCase();
+    const isSql = lower.endsWith('.sql');
+    const isCobol = lower.endsWith('.cbl') || lower.endsWith('.cob');
+    const fileNodeId = isSql
+      ? `tbl:${projectName}:${stem}`
+      : isCobol
+        ? `prog:${projectName}:${stem}`
+        : `mod:${projectName}:${stem}`;
+
+    fileNodeByStem.set(stem.toLowerCase(), fileNodeId);
+
+    pushNode({
+      id: fileNodeId,
+      label: baseName,
+      nodeType: isSql ? 'Table' : isCobol ? 'Program' : 'Module',
+      properties: {
+        name: baseName,
+        projectName,
+        systemName: projectName,
+        sourceFile: baseName,
+        startLine: 1,
+        endLine: file.content.split(/\r?\n/).length,
+        parser: 'demo-browser-parser',
+        status: 'preview',
+        notes: `Uploaded in Demo Sandbox (${Math.max(1, Math.round(file.size / 1024))} KB).`,
+      },
+    });
+    pushEdge(sysId, fileNodeId, isCobol ? 'CONTAINS_PROGRAM' : 'CONTAINS');
+
+    // Lightweight regex extraction for preview graph richness
+    const lines = file.content.split(/\r?\n/);
+    for (let i = 0; i < lines.length && symbolsAdded < MAX_SYMBOLS; i++) {
+      const line = lines[i];
+      const lineNo = i + 1;
+
+      const fnMatch =
+        line.match(/^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/) ||
+        line.match(/^\s*def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/);
+      if (fnMatch) {
+        const fnName = fnMatch[1];
+        const fnId = `fn:${projectName}:${stem}:${fnName}`;
+        pushNode({
+          id: fnId,
+          label: `${stem}.${fnName}`,
+          nodeType: 'Function',
+          properties: {
+            name: fnName,
+            projectName,
+            systemName: projectName,
+            sourceFile: baseName,
+            startLine: lineNo,
+            endLine: lineNo,
+            parser: 'demo-browser-parser',
+            notes: `Function detected in ${baseName} (line ${lineNo}).`,
+          },
+        });
+        pushEdge(fileNodeId, fnId, 'DEFINES');
+        symbolsAdded += 1;
+        continue;
+      }
+
+      const clsMatch = line.match(/^\s*(?:export\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+      if (clsMatch) {
+        const clsName = clsMatch[1];
+        const clsId = `cls:${projectName}:${clsName}`;
+        pushNode({
+          id: clsId,
+          label: clsName,
+          nodeType: 'Module',
+          properties: {
+            name: clsName,
+            projectName,
+            systemName: projectName,
+            sourceFile: baseName,
+            startLine: lineNo,
+            endLine: lineNo,
+            parser: 'demo-browser-parser',
+            notes: `Class detected in ${baseName} (line ${lineNo}).`,
+          },
+        });
+        pushEdge(fileNodeId, clsId, 'DEFINES');
+        symbolsAdded += 1;
+        continue;
+      }
+
+      const sqlMatch = line.match(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_."`]+)/i);
+      if (sqlMatch) {
+        const tblName = sqlMatch[1].replace(/["`]/g, '');
+        const tblId = `tbl:${projectName}:${tblName}`;
+        pushNode({
+          id: tblId,
+          label: tblName,
+          nodeType: 'Table',
+          properties: {
+            name: tblName,
+            projectName,
+            systemName: projectName,
+            sourceFile: baseName,
+            startLine: lineNo,
+            endLine: lineNo,
+            parser: 'demo-browser-parser',
+            notes: `SQL table detected in ${baseName} (line ${lineNo}).`,
+          },
+        });
+        pushEdge(sysId, tblId, 'CONTAINS');
+        symbolsAdded += 1;
+        continue;
+      }
+
+      const importMatch = line.match(/from\s+['"]\.{0,2}\/([A-Za-z0-9_/-]+)['"]/);
+      if (importMatch) {
+        const targetToken = importMatch[1].split('/').pop()?.replace(/\.[^.]+$/, '').toLowerCase();
+        if (targetToken) fileImports.push({ sourceId: fileNodeId, targetToken });
+      }
+    }
+  }
+
+  for (const imp of fileImports) {
+    const targetId = fileNodeByStem.get(imp.targetToken);
+    if (targetId && targetId !== imp.sourceId) {
+      pushEdge(imp.sourceId, targetId, 'IMPORTS');
+    }
+  }
+
+  state.nodes.push(...newNodes);
+  state.edges.push(...newEdges);
+  state.uploadsUsed = used + 1;
+
+  if (role === 'admin') {
+    state.adminActivity.unshift({
+      id: randomId('evt'),
+      actor: 'demo-admin',
+      role: 'admin',
+      action: `Uploaded ${files.length} preview file${files.length === 1 ? '' : 's'} (+${newNodes.length} nodes)`,
+      target: projectName,
+      ts: Date.now(),
+      silent: true,
+    });
+  } else if (role === 'operator' && state.operatorLinkStatus === 'linked') {
+    state.adminActivity.unshift({
+      id: randomId('evt'),
+      actor: 'demo-operator',
+      role: 'operator',
+      action: `Uploaded ${files.length} preview file${files.length === 1 ? '' : 's'} (+${newNodes.length} nodes)`,
+      target: projectName,
+      ts: Date.now(),
+    });
+  }
+
+  saveDemoState(state);
+  return {
+    nextState: state,
+    projectName,
+    nodesAdded: newNodes.length,
+    edgesAdded: newEdges.length,
+    limitReached: state.uploadsUsed >= DEMO_MAX_UPLOADS,
+  };
 }

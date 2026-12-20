@@ -18,6 +18,7 @@ import { AdminModal } from './components/AdminModal';
 import { AuthModal } from './components/AuthModal';
 import { AuthPage } from './components/AuthPage';
 import { DemoCollabModal } from './components/DemoCollabModal';
+import { DemoUploadModal } from './components/DemoUploadModal';
 import { GraphCanvas, type GroupMode, type LayoutMode, type ThemeMode } from './components/GraphCanvas';
 import { IngestModal } from './components/IngestModal';
 import { AboutTeamModal, LandingPage } from './components/LandingPage';
@@ -129,6 +130,7 @@ export default function App() {
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [demoState, setDemoState] = useState<DemoSandboxState>(() => loadDemoState());
   const [demoCollabOpen, setDemoCollabOpen] = useState(false);
+  const [demoUploadOpen, setDemoUploadOpen] = useState(false);
   const [liveCollabOpen, setLiveCollabOpen] = useState(false);
   const [ownerOverviewOpen, setOwnerOverviewOpen] = useState(false);
   const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
@@ -151,6 +153,7 @@ export default function App() {
         if (getActiveDemoRole()) {
           setActiveDemoRole(null);
           setDemoCollabOpen(false);
+          setDemoUploadOpen(false);
           setCurrentUser(null);
           setRawNodes([]);
           setRawEdges([]);
@@ -910,10 +913,20 @@ export default function App() {
                 type="button"
                 className="status-pill ok"
                 onClick={() => setDemoCollabOpen(true)}
-                title="Open isolated per-device Demo Sandbox controls"
+                title="Open Demo Sandbox controls"
               >
                 <Shield size={13} /> Demo Sandbox
               </button>
+              {(currentUser.role === 'operator' || currentUser.role === 'admin') && (
+                <button
+                  type="button"
+                  className="btn-secondary-sm"
+                  onClick={() => setDemoUploadOpen(true)}
+                  title="Try uploading up to 5 small files in the demo preview"
+                >
+                  <UploadCloud size={14} /> Try Upload
+                </button>
+              )}
               <select
                 aria-label="Switch Demo Role"
                 className="btn-secondary-sm"
@@ -937,6 +950,7 @@ export default function App() {
                 onClick={() => {
                   setActiveDemoRole(null);
                   setDemoCollabOpen(false);
+          setDemoUploadOpen(false);
                   setCurrentUser(null);
                   setRawNodes([]);
                   setRawEdges([]);
@@ -1337,27 +1351,68 @@ export default function App() {
       )}
 
       {isDemoSession && currentUser && (
-        <DemoCollabModal
-          open={demoCollabOpen}
-          role={currentUser.role}
-          state={demoState}
-          onStateChange={(next) => {
-            setDemoState(next);
-            void refreshMetadata();
-            void loadOverview(level, programFilter, 0, systemFilter, null);
-          }}
-          onReset={() => {
-            const fresh = resetDemoState();
-            setDemoState(fresh);
-            setSelectedId(null);
-            setDetails(null);
-            setImpactData(null);
-            setAiResponse(null);
-            void refreshMetadata();
-            void loadOverview(level, programFilter, 0, systemFilter, null);
-          }}
-          onClose={() => setDemoCollabOpen(false)}
-        />
+        <>
+          <DemoCollabModal
+            open={demoCollabOpen}
+            role={currentUser.role}
+            state={demoState}
+            onStateChange={(next) => {
+              setDemoState(next);
+              void refreshMetadata();
+              void loadOverview(level, programFilter, 0, systemFilter, null);
+            }}
+            onReset={() => {
+              const fresh = resetDemoState();
+              setDemoState(fresh);
+              setSelectedId(null);
+              setDetails(null);
+              setImpactData(null);
+              setAiResponse(null);
+              void refreshMetadata();
+              void loadOverview(level, programFilter, 0, systemFilter, null);
+            }}
+            onSignInContinue={() => {
+              setActiveDemoRole(null);
+              setDemoCollabOpen(false);
+              setDemoUploadOpen(false);
+              setCurrentUser(null);
+              setRawNodes([]);
+              setRawEdges([]);
+              setStats(null);
+              setSelectedId(null);
+              setDetails(null);
+              setImpactData(null);
+              setAiResponse(null);
+              setAuthModalOpen(true);
+            }}
+            onClose={() => setDemoCollabOpen(false)}
+          />
+          <DemoUploadModal
+            open={demoUploadOpen}
+            role={currentUser.role}
+            state={demoState}
+            onStateChange={(next) => {
+              setDemoState(next);
+              void refreshMetadata();
+              void loadOverview(level, programFilter, 0, systemFilter, null);
+            }}
+            onSignInContinue={() => {
+              setActiveDemoRole(null);
+              setDemoCollabOpen(false);
+              setDemoUploadOpen(false);
+              setCurrentUser(null);
+              setRawNodes([]);
+              setRawEdges([]);
+              setStats(null);
+              setSelectedId(null);
+              setDetails(null);
+              setImpactData(null);
+              setAiResponse(null);
+              setAuthModalOpen(true);
+            }}
+            onClose={() => setDemoUploadOpen(false)}
+          />
+        </>
       )}
     </div>
   );
