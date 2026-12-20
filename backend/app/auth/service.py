@@ -853,7 +853,32 @@ class AuthStore:
             jti=jti or None,
             email=row["email"] if "email" in keys else None,
             phone=row["phone"] if "phone" in keys else None,
+            company=row["company"] if "company" in keys else None,
         )
+
+    def get_platform_overview(self) -> Dict[str, Any]:
+        """Return strictly metadata/counts for website owner (superadmin): NO file, node, or project contents."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT role, company, disabled FROM users").fetchall()
+        counts_by_role: Dict[str, int] = {r: 0 for r in VALID_ROLES}
+        companies: Dict[str, Dict[str, int]] = {}
+        for row in rows:
+            role = row["role"]
+            counts_by_role[role] = counts_by_role.get(role, 0) + 1
+            comp = (row["company"] or "").strip() or "(No company)"
+            bucket = companies.setdefault(comp, {"admins": 0, "operators": 0, "viewers": 0, "total": 0})
+            if role == "admin":
+                bucket["admins"] += 1
+            elif role == "operator":
+                bucket["operators"] += 1
+            elif role == "viewer":
+                bucket["viewers"] += 1
+            bucket["total"] += 1
+        return {
+            "totalUsers": len(rows),
+            "countsByRole": counts_by_role,
+            "companies": [{"company": name, **counts} for name, counts in sorted(companies.items())],
+        }
 
 
 @lru_cache
@@ -895,31 +920,6 @@ def require_role(*allowed_roles: str) -> Callable[[AuthenticatedUser], Authentic
         return user
 
     return _dependency
-
-
-    def get_platform_overview(self) -> Dict[str, Any]:
-        """Return strictly metadata/counts for website owner (superadmin): NO file, node, or project contents."""
-        with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT role, company, disabled FROM users").fetchall()
-        counts_by_role: Dict[str, int] = {r: 0 for r in VALID_ROLES}
-        companies: Dict[str, Dict[str, int]] = {}
-        for row in rows:
-            role = row["role"]
-            counts_by_role[role] = counts_by_role.get(role, 0) + 1
-            comp = (row["company"] or "").strip() or "(No company)"
-            bucket = companies.setdefault(comp, {"admins": 0, "operators": 0, "viewers": 0, "total": 0})
-            if role == "admin":
-                bucket["admins"] += 1
-            elif role == "operator":
-                bucket["operators"] += 1
-            elif role == "viewer":
-                bucket["viewers"] += 1
-            bucket["total"] += 1
-        return {
-            "totalUsers": len(rows),
-            "countsByRole": counts_by_role,
-            "companies": [{"company": name, **counts} for name, counts in sorted(companies.items())],
-        }
 
 
 def enforce_project_permission(user: AuthenticatedUser, project_name: Optional[str]) -> None:
