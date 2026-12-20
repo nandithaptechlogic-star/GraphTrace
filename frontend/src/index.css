@@ -146,19 +146,20 @@ body,
 }
 
 .topbar-ask {
-  flex: 0 1 270px;
-  min-width: 200px;
-  max-width: 300px;
+  flex: 0 1 180px;
+  min-width: 140px;
+  max-width: 190px;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 3px;
+  padding: 2px 3px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 999px;
   background: var(--surface-alt);
   transition:
     flex-basis 280ms cubic-bezier(0.22, 1, 0.36, 1),
     max-width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 220ms var(--ease-out),
     border-color 180ms var(--ease-out),
     box-shadow 200ms var(--ease-out),
     background-color 180ms var(--ease-out);
@@ -167,7 +168,8 @@ body,
 .topbar-ask:hover,
 .topbar-ask:focus-within {
   flex: 1 1 460px;
-  max-width: 640px;
+  max-width: 620px;
+  border-radius: 10px;
   border-color: var(--accent);
   background: var(--surface);
   box-shadow: 0 0 0 3px var(--accent-soft), 0 8px 22px color-mix(in srgb, var(--accent) 14%, transparent);
