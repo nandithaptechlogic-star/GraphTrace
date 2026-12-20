@@ -23,8 +23,14 @@ from app.ingestion.graph_ingestor import migrate_legacy_cobol_nodes
 router = APIRouter(
     prefix="/api/admin",
     tags=["admin"],
-    dependencies=[Depends(require_role("admin"))],
+    dependencies=[Depends(require_role("superadmin"))],
 )
+
+
+@router.get("/overview")
+def platform_overview(store: AuthStore = Depends(get_auth_store)):
+    """Privacy-safe website owner summary: registered users, companies, and role counts only."""
+    return store.get_platform_overview()
 
 
 def get_db_manager() -> Neo4jManager:

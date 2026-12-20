@@ -123,20 +123,23 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=256)
     confirm_password: str = Field(..., min_length=8, max_length=256)
     accepted_terms: bool = False
+    company: str = Field(default="", max_length=100)
     admin_invite_code: str = Field(default="", max_length=128)
 
 
 def _check_admin_signup_authorization(role: str, invite_code: str, settings: Settings) -> None:
-    if role != "admin":
+    # Company/Project admins may self-register freely (scoped to their own projects);
+    # only Website Owner (superadmin) requires AUTH_ADMIN_SIGNUP_CODE.
+    if role != "superadmin":
         return
     configured_code = (settings.auth_admin_signup_code or "").strip()
     if not configured_code:
         raise HTTPException(
             status_code=403,
-            detail="Administrator self-registration requires AUTH_ADMIN_SIGNUP_CODE in backend/.env, or provisioning by an existing Administrator.",
+            detail="Website owner (superadmin) self-registration requires AUTH_ADMIN_SIGNUP_CODE.",
         )
     if not invite_code or not hmac.compare_digest(invite_code.strip(), configured_code):
-        raise HTTPException(status_code=403, detail="Invalid Administrator invite code.")
+        raise HTTPException(status_code=403, detail="Invalid superadmin invite code.")
 
 
 @router.get("/captcha")
@@ -358,10 +361,11 @@ def register_account(
             display_name=normalized["displayName"],
             role=normalized["role"],
             password=payload.password,
-            # New self-registered operators start without wildcard access until granted/linked by an admin.
-            allowed_projects=[] if normalized["role"] == "operator" else ["*"],
+            # Self-registered company admins and operators start with NO wildcard access to other tenants' projects.
+            allowed_projects=[] if normalized["role"] in ("operator", "admin") else ["*"],
             email=normalized["email"] or None,
             phone=normalized["phone"] or None,
+            company=payload.company or None,
             email_verified=bool(normalized["email"] and email_delivery_is_configured(settings)),
             phone_verified=bool(normalized["phone"] and twilio_is_configured(settings)),
         )

@@ -32,7 +32,7 @@ class OtpCooldownError(ValueError):
         super().__init__(f"Please wait {self.retry_after}s before requesting another verification code.")
 
 
-VALID_ROLES = ("viewer", "operator", "admin")
+VALID_ROLES = ("viewer", "operator", "admin", "superadmin")
 
 ROLE_PERMISSIONS: Dict[str, List[str]] = {
     "viewer": ["graph:read", "impact:read", "ai:query"],
@@ -43,9 +43,14 @@ ROLE_PERMISSIONS: Dict[str, List[str]] = {
         "ai:query",
         "ingest:write",
         "project:delete",
-        "admin:users",
-        "admin:connection",
-        "admin:system",
+        "workspace:manage",
+    ],
+    # Website owner (superadmin): strictly platform metadata & user directory — ZERO access to tenant files/graph/nodes.
+    "superadmin": [
+        "platform:users",
+        "platform:stats",
+        "platform:connection",
+        "platform:system",
     ],
 }
 
@@ -104,6 +109,7 @@ class AuthenticatedUser:
     jti: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
+    company: Optional[str] = None
 
     @property
     def permissions(self) -> List[str]:
@@ -118,6 +124,7 @@ class AuthenticatedUser:
             "permissions": self.permissions,
             "email": self.email,
             "phone": self.phone,
+            "company": self.company,
         }
 
 
@@ -165,6 +172,7 @@ class AuthStore:
             for col_name, col_def in (
                 ("email", "TEXT"),
                 ("phone", "TEXT"),
+                ("company", "TEXT"),
                 ("email_verified", "INTEGER NOT NULL DEFAULT 0"),
                 ("phone_verified", "INTEGER NOT NULL DEFAULT 0"),
             ):
@@ -268,6 +276,7 @@ class AuthStore:
             "permissions": ROLE_PERMISSIONS.get(row["role"], []),
             "email": row["email"] if "email" in keys else None,
             "phone": row["phone"] if "phone" in keys else None,
+            "company": row["company"] if "company" in keys else None,
             "emailVerified": bool(row["email_verified"]) if "email_verified" in keys else False,
             "phoneVerified": bool(row["phone_verified"]) if "phone_verified" in keys else False,
             "disabled": bool(row["disabled"]),
@@ -650,6 +659,7 @@ class AuthStore:
         allowed_projects: Optional[List[str]] = None,
         email: Optional[str] = None,
         phone: Optional[str] = None,
+        company: Optional[str] = None,
         email_verified: bool = False,
         phone_verified: bool = False,
     ) -> Dict[str, Any]:
@@ -660,7 +670,11 @@ class AuthStore:
         if role not in VALID_ROLES:
             raise ValueError(f"Role must be one of {VALID_ROLES}.")
         pw_hash = hash_password(password)
-        projects = [p.strip().upper() for p in (allowed_projects or ["*"]) if p.strip()] or ["*"]
+        if allowed_projects is None:
+            projects = ["*"]
+        else:
+            projects = [p.strip().upper() for p in allowed_projects if p.strip()]
+        clean_company = re.sub(r"\s+", " ", (company or "").strip())[:100] or None
         norm_email = normalize_email(email) if email else None
         norm_phone = normalize_phone(phone) if phone else None
         phone_digits = re.sub(r"\D", "", norm_phone) if norm_phone else None
@@ -685,8 +699,8 @@ class AuthStore:
                     raise ValueError(f"Phone '{norm_phone}' is already linked to another account.")
             conn.execute(
                 """
-                INSERT INTO users (username, display_name, role, allowed_projects, password_hash, email, phone, email_verified, phone_verified, disabled, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                INSERT INTO users (username, display_name, role, allowed_projects, password_hash, email, phone, company, email_verified, phone_verified, disabled, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
                 """,
                 (
                     uname,
@@ -696,6 +710,7 @@ class AuthStore:
                     pw_hash,
                     norm_email,
                     norm_phone,
+                    clean_company,
                     int(email_verified),
                     int(phone_verified),
                     now,
@@ -882,10 +897,38 @@ def require_role(*allowed_roles: str) -> Callable[[AuthenticatedUser], Authentic
     return _dependency
 
 
+    def get_platform_overview(self) -> Dict[str, Any]:
+        """Return strictly metadata/counts for website owner (superadmin): NO file, node, or project contents."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT role, company, disabled FROM users").fetchall()
+        counts_by_role: Dict[str, int] = {r: 0 for r in VALID_ROLES}
+        companies: Dict[str, Dict[str, int]] = {}
+        for row in rows:
+            role = row["role"]
+            counts_by_role[role] = counts_by_role.get(role, 0) + 1
+            comp = (row["company"] or "").strip() or "(No company)"
+            bucket = companies.setdefault(comp, {"admins": 0, "operators": 0, "viewers": 0, "total": 0})
+            if role == "admin":
+                bucket["admins"] += 1
+            elif role == "operator":
+                bucket["operators"] += 1
+            elif role == "viewer":
+                bucket["viewers"] += 1
+            bucket["total"] += 1
+        return {
+            "totalUsers": len(rows),
+            "countsByRole": counts_by_role,
+            "companies": [{"company": name, **counts} for name, counts in sorted(companies.items())],
+        }
+
+
 def enforce_project_permission(user: AuthenticatedUser, project_name: Optional[str]) -> None:
-    """Verify operator/user is allowed to modify `project_name` when scoped projects are set."""
-    if user.role == "admin":
-        return
+    """Verify user is allowed to access/modify `project_name` when scoped projects are set."""
+    if user.role == "superadmin":
+        raise HTTPException(
+            status_code=403,
+            detail="Website owner (superadmin) cannot access tenant files, graph data, or project contents.",
+        )
     allowed = [p.upper() for p in user.allowed_projects]
     if "*" in allowed:
         return
@@ -893,5 +936,5 @@ def enforce_project_permission(user: AuthenticatedUser, project_name: Optional[s
     if target not in allowed:
         raise HTTPException(
             status_code=403,
-            detail=f"User '{user.username}' is not permitted to ingest or manage project '{target}'.",
+            detail=f"User '{user.username}' is not permitted to access or manage project '{target}'.",
         )

@@ -16,6 +16,10 @@ from fastapi import Depends
 from app.config import Settings, get_settings
 
 
+class LinkConflictError(Exception):
+    """Raised when an operator tries to link to a second admin while already linked."""
+
+
 class CollabStore:
     """Thread-safe SQLite store for links, shares, silent node edits, and private admin activity."""
 
@@ -132,6 +136,15 @@ class CollabStore:
             target_op = (row["operator_username"] or "").strip().lower()
             if target_op and target_op != op_norm:
                 raise PermissionError("This link request is assigned to a different operator account.")
+            # Strict 1-Admin -> Many-Operators: an operator may be linked to AT MOST ONE admin at a time.
+            existing_link = conn.execute(
+                "SELECT admin_username FROM admin_operator_links WHERE operator_username = ? AND status = 'linked'",
+                (op_norm,),
+            ).fetchone()
+            if existing_link and existing_link["admin_username"] != row["admin_username"]:
+                raise LinkConflictError(
+                    "This operator is already linked to another admin. An operator can only be linked to one admin at a time."
+                )
             conn.execute(
                 """
                 UPDATE admin_operator_links

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth.service import AuthenticatedUser, enforce_project_permission, get_current_user, require_role
-from app.collab.store import CollabStore, get_collab_store
+from app.collab.store import CollabStore, LinkConflictError, get_collab_store
 
 router = APIRouter(prefix="/api/collab", tags=["collab"])
 
@@ -54,6 +54,8 @@ def accept_operator_link(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LinkConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -103,7 +105,7 @@ def create_share_link(
 
 @router.get("/shares")
 def list_share_links(
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
     store: CollabStore = Depends(get_collab_store),
 ):
     shares = store.list_share_links(include_revoked=(user.role == "admin"))
@@ -128,7 +130,7 @@ def revoke_share_link(
 @router.get("/shares/{token}/resolve")
 def resolve_share_link(
     token: str,
-    _user: AuthenticatedUser = Depends(get_current_user),
+    _user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
     store: CollabStore = Depends(get_collab_store),
 ):
     try:
@@ -152,7 +154,7 @@ def update_node_note(
 @router.get("/nodes/{node_id:path}/note")
 def get_node_note(
     node_id: str,
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(require_role("viewer", "operator", "admin")),
     store: CollabStore = Depends(get_collab_store),
 ):
     if user.role != "admin" and "*" not in user.allowed_projects:
