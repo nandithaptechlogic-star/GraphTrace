@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
+import ipaddress
 import re
+import socket
 import tempfile
 from typing import List, Optional
 
@@ -276,13 +278,46 @@ class MariaDBIngestRequest(BaseModel):
     system_name: Optional[str] = Field(default=None, max_length=80)
 
 
+def _validate_mariadb_host(host: str, settings: Settings) -> None:
+    """Block SSRF targets (loopback, link-local metadata, private/reserved IPs) outside local dev."""
+    if settings.app_env.lower() == "local":
+        return
+    raw_host = (host or "").strip()
+    if not raw_host or raw_host.lower() in ("localhost", "ip6-localhost"):
+        raise HTTPException(status_code=400, detail="Localhost and internal database hosts are blocked in production.")
+    try:
+        infos = socket.getaddrinfo(raw_host, None)
+    except socket.gaierror as exc:
+        raise HTTPException(status_code=400, detail=f"Unable to resolve MariaDB host '{raw_host}'.") from exc
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="MariaDB host resolves to a restricted private or internal network address.",
+            )
+
+
 @router.post("/mariadb", dependencies=[Depends(verify_ingest_key)])
 def ingest_mariadb_database(
     payload: MariaDBIngestRequest,
     user: AuthenticatedUser = Depends(require_role("operator", "admin")),
+    settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
     auth_store: AuthStore = Depends(get_auth_store),
 ):
+    _validate_mariadb_host(payload.host, settings)
     _claim_or_enforce_project(user, payload.system_name or f"{payload.database}-DATABASE", db, auth_store)
     try:
         return ingest_mariadb_schema(

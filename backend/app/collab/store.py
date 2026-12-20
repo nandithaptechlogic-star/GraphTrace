@@ -87,6 +87,12 @@ class CollabStore:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_activity_admin_created_at
+                ON activity_events(admin_username, created_at DESC)
+                """
+            )
             conn.commit()
 
     # --- Opt-in Admin-Operator Linking ---
