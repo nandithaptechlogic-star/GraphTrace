@@ -21,7 +21,9 @@ import { DemoCollabModal } from './components/DemoCollabModal';
 import { GraphCanvas, type GroupMode, type LayoutMode, type ThemeMode } from './components/GraphCanvas';
 import { IngestModal } from './components/IngestModal';
 import { AboutTeamModal, LandingPage } from './components/LandingPage';
+import { LiveCollabModal } from './components/LiveCollabModal';
 import { Neo4jStatusModal } from './components/Neo4jStatusModal';
+import { OwnerOverviewModal } from './components/OwnerOverviewModal';
 import { RightInspector, type InspectorTab } from './components/RightInspector';
 import { SidebarControls } from './components/SidebarControls';
 import {
@@ -127,6 +129,8 @@ export default function App() {
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [demoState, setDemoState] = useState<DemoSandboxState>(() => loadDemoState());
   const [demoCollabOpen, setDemoCollabOpen] = useState(false);
+  const [liveCollabOpen, setLiveCollabOpen] = useState(false);
+  const [ownerOverviewOpen, setOwnerOverviewOpen] = useState(false);
   const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
   const [unauthView, setUnauthView] = useState<'landing' | 'login' | 'register'>(() => {
     const h = window.location.hash.toLowerCase();
@@ -740,6 +744,7 @@ export default function App() {
 
   const canIngest = !isDemoSession && (currentUser?.role === 'operator' || currentUser?.role === 'admin');
   const canAdmin = !isDemoSession && currentUser?.role === 'admin';
+  const isSuperAdmin = !isDemoSession && currentUser?.role === 'superadmin';
 
   const openNeo4jModal = async () => {
     if (!canAdmin) {
@@ -945,6 +950,16 @@ export default function App() {
           {canAdmin && (
             <button type="button" className="btn-secondary-sm" onClick={() => setAdminModalOpen(true)}>
               <Users size={14} /> Admin
+            </button>
+          )}
+          {!isDemoSession && currentUser && !isSuperAdmin && (
+            <button type="button" className="btn-secondary-sm" onClick={() => setLiveCollabOpen(true)}>
+              <Shield size={14} /> Team
+            </button>
+          )}
+          {isSuperAdmin && (
+            <button type="button" className="btn-secondary-sm" onClick={() => setOwnerOverviewOpen(true)}>
+              <Shield size={14} /> Platform
             </button>
           )}
           <button
@@ -1270,6 +1285,27 @@ export default function App() {
       )}
 
       <AboutTeamModal open={aboutModalOpen} onClose={() => setAboutModalOpen(false)} />
+
+      {!isDemoSession && currentUser && !isSuperAdmin && (
+        <LiveCollabModal
+          open={liveCollabOpen}
+          role={currentUser.role}
+          selectedNode={
+            details?.node
+              ? {
+                  id: details.node.id,
+                  label: details.node.label,
+                  projectName: String(details.node.properties.projectName ?? ''),
+                }
+              : null
+          }
+          onClose={() => setLiveCollabOpen(false)}
+        />
+      )}
+
+      {isSuperAdmin && (
+        <OwnerOverviewModal open={ownerOverviewOpen} onClose={() => setOwnerOverviewOpen(false)} />
+      )}
 
       {isDemoSession && currentUser && (
         <DemoCollabModal

@@ -55,7 +55,7 @@ export interface DemoSandboxState {
   silentAdminEdits: Record<string, { note: string; updatedAt: number }>;
 }
 
-const DEMO_USERS: Record<UserRole, AuthUser> = {
+const DEMO_USERS: Record<Exclude<UserRole, 'superadmin'>, AuthUser> = {
   viewer: {
     username: 'demo-viewer',
     displayName: 'Demo Viewer',
@@ -224,6 +224,7 @@ function getChannel(): BroadcastChannel | null {
 }
 
 export function getDemoUser(role: UserRole): AuthUser {
+  if (role === 'superadmin') return DEMO_USERS.admin;
   return DEMO_USERS[role];
 }
 

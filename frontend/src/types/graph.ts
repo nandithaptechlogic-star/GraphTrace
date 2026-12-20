@@ -126,7 +126,7 @@ export interface Neo4jConnectionInfo {
   error?: string;
 }
 
-export type UserRole = 'viewer' | 'operator' | 'admin';
+export type UserRole = 'viewer' | 'operator' | 'admin' | 'superadmin';
 
 export interface AuthUser {
   username: string;

@@ -465,4 +465,73 @@ export const api = {
       },
       10000,
     ),
+  platformOverview: () =>
+    requestJson<{
+      totalUsers: number;
+      countsByRole: Record<string, number>;
+      companies: Array<{ company: string; admins: number; operators: number; viewers: number; total: number }>;
+    }>('/api/admin/overview', undefined, 8000),
+  collabListLinks: () =>
+    requestJson<{
+      links: Array<{
+        id: string;
+        admin_username: string;
+        operator_username?: string;
+        status: string;
+        invite_token?: string | null;
+        created_at: number;
+        updated_at: number;
+      }>;
+    }>('/api/collab/links'),
+  collabRequestLink: (operator_username: string) =>
+    requestJson<{ link: { id: string; status: string; invite_token?: string | null } }>('/api/collab/links/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator_username }),
+    }),
+  collabAcceptLink: (payload: { link_id?: string; invite_token?: string }) =>
+    requestJson<{ link: { id: string; status: string } }>('/api/collab/links/accept', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  collabDeclineLink: (linkId: string) =>
+    requestJson<{ id: string; status: string }>(`/api/collab/links/${encodeURIComponent(linkId)}/decline`, {
+      method: 'POST',
+    }),
+  collabRevokeLink: (operatorUsername: string) =>
+    requestJson<{ operatorUsername: string; status: string }>(
+      `/api/collab/links/${encodeURIComponent(operatorUsername)}/revoke`,
+      { method: 'POST' },
+    ),
+  collabListShares: () =>
+    requestJson<{
+      shares: Array<{ token: string; nodeId: string; nodeLabel: string; projectName: string; revoked: boolean; createdAt: number }>;
+    }>('/api/collab/shares'),
+  collabCreateShare: (payload: { node_id: string; node_label: string; project_name?: string }) =>
+    requestJson<{ share: { token: string; nodeId: string; nodeLabel: string } }>('/api/collab/shares', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  collabRevokeShare: (token: string) =>
+    requestJson<{ token: string; revoked: boolean }>(`/api/collab/shares/${encodeURIComponent(token)}/revoke`, {
+      method: 'POST',
+    }),
+  collabGetNodeNote: (nodeId: string) =>
+    requestJson<{ nodeId: string; note: string }>(`/api/collab/nodes/${encodeURIComponent(nodeId)}/note`),
+  collabSaveNodeNote: (nodeId: string, note: string, project_name?: string) =>
+    requestJson<{ nodeId: string; note: string }>(`/api/collab/nodes/${encodeURIComponent(nodeId)}/note`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note, project_name }),
+    }),
+  collabGetActivity: () =>
+    requestJson<{
+      events: Array<{ id: string; actor: string; role: string; action: string; target: string; silent: boolean; createdAt: number }>;
+    }>('/api/collab/activity'),
+  collabExportActivity: () =>
+    requestJson<{ admin: string; count: number; integritySha256: string; events: Array<Record<string, unknown>> }>(
+      '/api/collab/activity/export',
+    ),
 };
