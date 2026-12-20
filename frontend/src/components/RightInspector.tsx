@@ -447,7 +447,7 @@ export function RightInspector({
                     type="submit"
                     className="btn-primary-sm"
                     style={{ flex: 1 }}
-                    title="Ask CogniVex AI"
+                    title="Ask GraphTrace AI"
                     disabled={aiLoading || !aiQuestion.trim()}
                   >
                     {aiLoading ? 'Querying...' : 'Run Query'}

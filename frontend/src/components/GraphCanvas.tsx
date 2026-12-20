@@ -1013,7 +1013,7 @@ export function GraphCanvas({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `cognivex-${slug}.${ext}`;
+    a.download = `graphtrace-${slug}.${ext}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1092,7 +1092,7 @@ export function GraphCanvas({
     const slug = (levelLabel ?? 'graph').toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const a = document.createElement('a');
     a.href = dataUrl;
-    a.download = `cognivex-${slug}.png`;
+    a.download = `graphtrace-${slug}.png`;
     document.body.appendChild(a);
     a.click();
     a.remove();

@@ -429,7 +429,7 @@ export function AuthPortal({
 
       {mode === 'login' ? (
         <>
-          <h2 id="auth-modal-title">Sign In to CogniVex</h2>
+          <h2 id="auth-modal-title">Sign In to GraphTrace</h2>
           <p className="signin-sub">
             Sign in with your username, Gmail, or phone number.
           </p>
@@ -495,7 +495,7 @@ export function AuthPortal({
         </>
       ) : step === 'form' ? (
         <>
-          <h2 id="auth-modal-title">Create CogniVex Account</h2>
+          <h2 id="auth-modal-title">Create GraphTrace Account</h2>
           <p className="signin-sub">
             Choose any username, enter a Gmail address or phone number (at least one required), solve the security check, and verify.
           </p>
@@ -822,7 +822,7 @@ export function AuthPortal({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
-              <h2 id="terms-modal-title">CogniVex Terms &amp; Conditions</h2>
+              <h2 id="terms-modal-title">GraphTrace Terms &amp; Conditions</h2>
               <button type="button" className="icon-btn" aria-label="Close terms dialog" onClick={() => setTermsModalOpen(false)}>
                 <X size={16} />
               </button>

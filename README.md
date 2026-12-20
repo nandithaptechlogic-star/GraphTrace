@@ -1,6 +1,6 @@
-# CogniVex
+# GraphTrace
 
-**Interactive code & database knowledge graph explorer.** Turn legacy COBOL, SQL schemas, TypeScript/JavaScript, Python, and Rust repositories into a navigable Neo4j graph with visual impact analysis and grounded plain-English answers — no Cypher required.
+**Interactive code & database knowledge graph explorer** built by **Nanditha P**. Turn legacy COBOL, SQL schemas, TypeScript/JavaScript, Python, and Rust repositories into a navigable Neo4j graph with visual impact analysis and grounded plain-English answers — no Cypher required.
 
 [![Live App](https://img.shields.io/badge/Live-cognivex--wine.vercel.app-0ea5e9?style=flat-square)](https://cognivex-wine.vercel.app/)
 [![CI](https://img.shields.io/github/actions/workflow/status/nandithaptechlogic-star/cognivex/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/nandithaptechlogic-star/cognivex/actions)

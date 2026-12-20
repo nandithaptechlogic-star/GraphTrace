@@ -288,7 +288,7 @@ export default function App() {
         setAvailableSystems(sysGroupsRes.groups.map((g) => g.key).sort());
       }
     } catch (err) {
-      setGraphError(err instanceof Error ? err.message : 'Unable to reach CogniVex backend');
+      setGraphError(err instanceof Error ? err.message : 'Unable to reach GraphTrace backend');
     }
   }, [isDemoSession]);
 
@@ -845,7 +845,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand-block" title="CogniVex — Enterprise Knowledge Graph Explorer">
+        <div className="brand-block" title="GraphTrace — Knowledge Graph Explorer">
           <div className="brand-mark" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
               <path d="M5 14L10 5L15 14" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
@@ -995,7 +995,7 @@ export default function App() {
             type="button"
             className="btn-secondary-sm"
             onClick={() => setAboutModalOpen(true)}
-            title="Project overview, role guide & Team CogniVex"
+            title="Project overview, role guide & author info"
           >
             <Info size={14} /> About
           </button>
@@ -1003,7 +1003,7 @@ export default function App() {
             type="button"
             className="btn-secondary-sm"
             onClick={() => setAuthModalOpen(true)}
-            title={currentUser ? `Signed in as ${currentUser.displayName} (${currentUser.role})` : 'Sign in to CogniVex'}
+            title={currentUser ? `Signed in as ${currentUser.displayName} (${currentUser.role})` : 'Sign in to GraphTrace'}
           >
             <Shield size={14} />
             {currentUser ? `${currentUser.username} · ${currentUser.role}` : 'Sign In'}

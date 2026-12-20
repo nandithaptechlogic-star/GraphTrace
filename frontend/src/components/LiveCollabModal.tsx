@@ -90,7 +90,7 @@ export function LiveCollabModal({ open, role, selectedNode, onClose }: LiveColla
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `cognivex-audit-${data.integritySha256.slice(0, 12)}.json`;
+      a.download = `graphtrace-audit-${data.integritySha256.slice(0, 12)}.json`;
       a.click();
       URL.revokeObjectURL(url);
       setNotice(`Exported audit log (SHA-256: ${data.integritySha256.slice(0, 16)}…).`);

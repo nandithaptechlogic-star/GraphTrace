@@ -103,7 +103,7 @@ export function AuthModal({
         <div className="modal-header">
           <h2 id="auth-modal-title">
             <Shield size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-            {user ? 'Workspace Session & Security' : 'Sign In to CogniVex'}
+            {user ? 'Workspace Session & Security' : 'Sign In to GraphTrace'}
           </h2>
           {user && (
             <button type="button" className="icon-btn" aria-label="Close session modal" onClick={onClose}>
@@ -115,7 +115,7 @@ export function AuthModal({
         {!user ? (
           <form className="stack-md" onSubmit={handleLogin}>
             <div className="info-banner">
-              Authenticate with your assigned CogniVex role account (<code>viewer</code>, <code>operator</code>, or{' '}
+              Authenticate with your assigned GraphTrace role account (<code>viewer</code>, <code>operator</code>, or{' '}
               <code>admin</code>). Unauthenticated graph and ingestion requests are enforced server-side.
             </div>
 

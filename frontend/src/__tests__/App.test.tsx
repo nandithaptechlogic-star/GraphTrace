@@ -605,7 +605,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     render(<App />);
     const loginBtns = await screen.findAllByRole('button', { name: /^Login$/i });
     fireEvent.click(loginBtns[0]);
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign In to CogniVex' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign In to GraphTrace' })).toBeInTheDocument());
     expect(api.overview).not.toHaveBeenCalled();
 
     const dialog = screen.getByRole('dialog');
@@ -739,7 +739,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     const createBtn = await screen.findByRole('button', { name: /Create account/i });
     fireEvent.click(createBtn);
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create CogniVex Account' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create GraphTrace Account' })).toBeInTheDocument());
     expect(screen.getByRole('radio', { name: /Viewer/i })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Operator/i })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /Administrator/i })).toBeInTheDocument();
@@ -793,7 +793,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
 
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: /Create account/i }));
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create CogniVex Account' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create GraphTrace Account' })).toBeInTheDocument());
 
     fireEvent.change(screen.getByPlaceholderText(/nanditha\.dev/i), { target: { value: 'PhoneOnlyDev' } });
     fireEvent.change(screen.getByPlaceholderText('At least 8 characters'), { target: { value: 'PhonePass1' } });
@@ -916,7 +916,7 @@ describe('CogniVex App UI & State Regression Suite', () => {
     });
 
     render(<App />);
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create CogniVex Account' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Create GraphTrace Account' })).toBeInTheDocument());
 
     fireEvent.change(screen.getByPlaceholderText(/nanditha\.dev/i), { target: { value: 'BrevoTester' } });
     fireEvent.change(screen.getByPlaceholderText('name@gmail.com'), { target: { value: 'brevo.user@gmail.com' } });

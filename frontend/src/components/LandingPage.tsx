@@ -162,10 +162,7 @@ const KEY_FEATURES = [
 ];
 
 const TEAM_MEMBERS = [
-  { name: 'Shivani Shenoy', role: 'Team Leader', initials: 'SS' },
-  { name: 'Akash Suragimath', role: 'Member', initials: 'AS' },
-  { name: 'Nanditha P', role: 'Member', initials: 'NP' },
-  { name: 'Revathi', role: 'Member', initials: 'RV' },
+  { name: 'Nanditha P', role: 'Creator & Developer', initials: 'NP' },
 ];
 
 function ConstellationBackdrop({ theme }: { theme: ThemeMode }) {
@@ -518,7 +515,7 @@ export function ProjectTeamOverview() {
   return (
     <div className="about-overview-stack">
       <div className="about-plain-card">
-        <h3>What CogniVex does</h3>
+        <h3>What GraphTrace does</h3>
         <p>
           Upload a project folder, GitHub link, or database and see how screens, functions, and tables connect before
           making changes.
@@ -589,7 +586,7 @@ export function LandingPage({
 
       <div className="glass-container">
         <header className="glass-nav">
-          <div className="brand-block" title="CogniVex">
+          <div className="brand-block" title="GraphTrace">
             <div className="brand-mark" aria-hidden="true">
               <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
                 <path d="M5 14L10 5L15 14" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
@@ -607,7 +604,7 @@ export function LandingPage({
               Features
             </button>
             <button type="button" className="nav-glass-link" onClick={() => scrollToSection('sec-team')}>
-              Team
+              Author
             </button>
             <button type="button" className="nav-glass-link" onClick={() => setAuthDialogMode('login')}>
               Login
@@ -688,7 +685,7 @@ export function LandingPage({
           <section id="sec-features" className="features-split-stage">
             <div className="features-spotlight-col">
               <div className="section-head-plain">
-                <h2>What CogniVex does</h2>
+                <h2>What GraphTrace does</h2>
                 <p>Built to help you read unfamiliar systems without digging through every file.</p>
               </div>
 
@@ -705,7 +702,7 @@ export function LandingPage({
               </div>
             </div>
 
-            <div className="features-track-col" role="tablist" aria-label="CogniVex capabilities">
+            <div className="features-track-col" role="tablist" aria-label="GraphTrace capabilities">
               {KEY_FEATURES.map((feat) => {
                 const Icon = feat.icon;
                 const active = feat.id === activeFeatureId;
@@ -735,8 +732,8 @@ export function LandingPage({
 
           <section id="sec-team" className="team-strip-band">
             <div className="team-strip-head">
-              <h2>Team</h2>
-              <p>The four teammates behind CogniVex.</p>
+              <h2>Built By</h2>
+              <p>Designed and developed by Nanditha P.</p>
             </div>
             <div className="team-pill-row">
               {TEAM_MEMBERS.map((m) => (
@@ -755,7 +752,7 @@ export function LandingPage({
         </main>
 
         <footer className="glass-footer-strip">
-          <span>GraphTrace by CogniVex</span>
+          <span>GraphTrace · Built by Nanditha P</span>
           <span>Visual code &amp; database explorer</span>
         </footer>
       </div>
@@ -898,7 +895,7 @@ export function AboutTeamModal({ open, onClose }: AboutTeamModalProps) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2 id="about-modal-title">About CogniVex</h2>
+          <h2 id="about-modal-title">About GraphTrace</h2>
           <button type="button" className="icon-btn" aria-label="Close about dialog" onClick={onClose}>
             <X size={16} />
           </button>
