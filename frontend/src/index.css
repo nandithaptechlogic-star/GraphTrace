@@ -4305,14 +4305,23 @@ body {
   100% { transform: scale(1, 1) rotate(0deg); }
 }
 
-/* 2. Magnetic Login Button */
-.magnetic-btn {
+/* 2. Magnetic Login Button (label leans even further than container) */
+.site-cta-btn.glass-cta-primary.magnetic-btn,
+.site-cta-btn.glass-cta-primary.magnetic-btn:hover {
   transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
   will-change: transform;
 }
 
-.magnetic-btn:active {
+.site-cta-btn.glass-cta-primary.magnetic-btn > span,
+.site-cta-btn.glass-cta-primary.magnetic-btn > .btn-arrow-icon {
+  display: inline-block;
+  transform: translate3d(calc(var(--mag-x, 0px) * 0.55), calc(var(--mag-y, 0px) * 0.55), 0);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.site-cta-btn.glass-cta-primary.magnetic-btn:active {
   transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0) scale(0.96);
 }
 
@@ -4423,7 +4432,9 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .theme-squash-btn.is-squashing,
-  .magnetic-btn,
+  .site-cta-btn.glass-cta-primary.magnetic-btn,
+  .site-cta-btn.glass-cta-primary.magnetic-btn > span,
+  .site-cta-btn.glass-cta-primary.magnetic-btn > .btn-arrow-icon,
   .feature-glide-pill,
   .upload-progress-fill {
     animation: none;
