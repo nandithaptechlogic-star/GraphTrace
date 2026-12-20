@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -196,10 +196,25 @@ export function RoleDemoShowcase({ onStartDemo }: RoleDemoShowcaseProps) {
   const [activeRole, setActiveRole] = useState<DemoRoleKey>('admin');
   const [stepIndex, setStepIndex] = useState(0);
   const [playing, setPlaying] = useState(true);
+  const roleBarRef = useRef<HTMLDivElement | null>(null);
+  const [pillRect, setPillRect] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 4,
+    width: 84,
+    ready: false,
+  });
 
   const config = ROLE_CONFIGS[activeRole];
   const step = config.steps[stepIndex];
   const RoleIcon = config.icon;
+
+  // Front-edge-first liquid pill glide measurement
+  useLayoutEffect(() => {
+    const bar = roleBarRef.current;
+    if (!bar) return;
+    const activeBtn = bar.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!activeBtn) return;
+    setPillRect({ left: activeBtn.offsetLeft, width: activeBtn.offsetWidth, ready: true });
+  }, [activeRole]);
 
   useEffect(() => {
     if (!playing) return;
@@ -223,7 +238,24 @@ export function RoleDemoShowcase({ onStartDemo }: RoleDemoShowcaseProps) {
           <p>Switch between Admin, Operator, and Viewer to preview real workflows.</p>
         </div>
 
-        <div className="role-switch-bar" role="tablist" aria-label="Select role walkthrough">
+        <div
+          ref={roleBarRef}
+          className="role-switch-bar has-liquid-pill"
+          role="tablist"
+          aria-label="Select role walkthrough"
+          style={{ '--role-accent': config.accent } as React.CSSProperties}
+        >
+          {pillRect.ready && (
+            <span
+              className="role-liquid-pill"
+              aria-hidden="true"
+              style={{
+                left: `${pillRect.left}px`,
+                width: `${pillRect.width}px`,
+                background: config.accent,
+              }}
+            />
+          )}
           {(['admin', 'operator', 'viewer'] as DemoRoleKey[]).map((key) => {
             const item = ROLE_CONFIGS[key];
             const Icon = item.icon;
@@ -235,7 +267,6 @@ export function RoleDemoShowcase({ onStartDemo }: RoleDemoShowcaseProps) {
                 role="tab"
                 aria-selected={active}
                 className={`role-switch-btn ${active ? 'active' : ''}`}
-                style={active ? ({ '--role-accent': item.accent } as React.CSSProperties) : undefined}
                 onClick={() => handleRoleSwitch(key)}
               >
                 <Icon size={14} />

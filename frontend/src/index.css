@@ -4347,19 +4347,64 @@ body {
   box-shadow: none;
 }
 
-/* 4. Button-to-Progress Morph for Upload */
+/* ── 04/10 Liquid Front-Edge-First Tab Pill Glide ── */
+.role-switch-bar.has-liquid-pill {
+  position: relative;
+  border-radius: 999px;
+}
+
+.role-liquid-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 0;
+  /* Front edge moves faster than trailing edge for liquid stretch feel */
+  transition:
+    left 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.34, 1.45, 0.64, 1),
+    background-color 220ms ease;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--role-accent, #6366f1) 38%, transparent);
+}
+
+.role-switch-bar.has-liquid-pill .role-switch-btn {
+  position: relative;
+  z-index: 1;
+  border-radius: 999px;
+}
+
+.role-switch-bar.has-liquid-pill .role-switch-btn.active {
+  background: transparent;
+  color: #ffffff;
+}
+
+/* 4. Button-to-Progress Morph for Upload (06/10 capsule fill) */
 .upload-progress-btn {
   position: relative;
   overflow: hidden;
-  min-width: 170px;
+  min-width: 180px;
+  border-radius: 999px;
   justify-content: center;
+  transition:
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 240ms ease,
+    background-color 220ms ease,
+    border-color 220ms ease;
+}
+
+.upload-progress-btn.is-uploading {
+  background: color-mix(in srgb, var(--surface-alt) 85%, #0f172a);
+  border-color: var(--accent);
 }
 
 .upload-progress-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(52, 211, 153, 0.48));
-  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #818cf8);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 50%, transparent);
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
 }
 
