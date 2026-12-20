@@ -83,7 +83,7 @@ export function DemoCollabModal({
         <div className="modal-header">
           <h2>
             <Shield size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-            Demo Sandbox — {role.toUpperCase()} (Isolated Per Device)
+            Interactive Demo — {role.toUpperCase()}
           </h2>
           <button type="button" className="icon-btn" aria-label="Close demo sandbox" onClick={onClose}>
             <X size={16} />
@@ -92,7 +92,7 @@ export function DemoCollabModal({
 
         <div className="stack-md">
           <div className="info-banner" style={{ fontSize: 12 }}>
-            Runs strictly in this browser&apos;s local sandbox (`localStorage` + multi-tab sync). Never touches the live Neo4j database.
+            Private preview workspace using sample data. All changes stay within your session.
             Limits: <strong>{state.queriesUsed}/{DEMO_MAX_QUERIES}</strong> queries &bull;{' '}
             <strong>{state.editsUsed}/{DEMO_MAX_EDITS}</strong> edits &bull;{' '}
             <button

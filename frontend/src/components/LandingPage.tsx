@@ -783,7 +783,7 @@ export function LandingPage({
               </button>
             </div>
             <p className="muted-text" style={{ fontSize: 13, marginBottom: 14 }}>
-              Isolated per-device sandbox synced across tabs on this laptop — never touches the live database.
+              Explore a private interactive preview with sample data. Changes stay local to your session.
             </p>
             <div className="stack-sm">
               <button
