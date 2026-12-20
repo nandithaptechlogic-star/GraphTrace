@@ -17,12 +17,30 @@ import { api, getAuthToken, registerUnauthorizedHandler, setAuthToken } from './
 import { AdminModal } from './components/AdminModal';
 import { AuthModal } from './components/AuthModal';
 import { AuthPage } from './components/AuthPage';
+import { DemoCollabModal } from './components/DemoCollabModal';
 import { GraphCanvas, type GroupMode, type LayoutMode, type ThemeMode } from './components/GraphCanvas';
 import { IngestModal } from './components/IngestModal';
 import { AboutTeamModal, LandingPage } from './components/LandingPage';
 import { Neo4jStatusModal } from './components/Neo4jStatusModal';
 import { RightInspector, type InspectorTab } from './components/RightInspector';
 import { SidebarControls } from './components/SidebarControls';
+import {
+  demoAiQuery,
+  demoExpand,
+  demoGroups,
+  demoImpact,
+  demoNodeDetails,
+  demoOverview,
+  demoSearch,
+  demoStats,
+  getActiveDemoRole,
+  getDemoUser,
+  loadDemoState,
+  resetDemoState,
+  setActiveDemoRole,
+  subscribeDemoSync,
+  type DemoSandboxState,
+} from './demo/demoSandbox';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import type {
   AIQueryResponse,
@@ -107,6 +125,8 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
+  const [demoState, setDemoState] = useState<DemoSandboxState>(() => loadDemoState());
+  const [demoCollabOpen, setDemoCollabOpen] = useState(false);
   const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
   const [unauthView, setUnauthView] = useState<'landing' | 'login' | 'register'>(() => {
     const h = window.location.hash.toLowerCase();
@@ -196,7 +216,29 @@ export default function App() {
   const impactReqRef = useRef(0);
   const aiReqRef = useRef(0);
 
+  const isDemoSession = Boolean(currentUser && currentUser.username.startsWith('demo-'));
+
+  useEffect(() => {
+    if (!isDemoSession) return;
+    return subscribeDemoSync(() => {
+      setDemoState(loadDemoState());
+    });
+  }, [isDemoSession]);
+
   const refreshMetadata = useCallback(async () => {
+    if (isDemoSession) {
+      const ds = loadDemoState();
+      setDemoState(ds);
+      setStats(demoStats(ds));
+      const gSys = demoGroups(ds, 'system');
+      setAvailableSystems(gSys.groups.map((g) => g.key).sort());
+      setAvailablePrograms(
+        Array.from(
+          new Set(ds.nodes.filter((n) => n.nodeType === 'Program').map((n) => n.label)),
+        ).sort(),
+      );
+      return;
+    }
     try {
       const [h, s, progs, progGroupsRes, sysGroupsRes] = await Promise.all([
         api.health(),
@@ -224,7 +266,7 @@ export default function App() {
     } catch (err) {
       setGraphError(err instanceof Error ? err.message : 'Unable to reach CogniVex backend');
     }
-  }, []);
+  }, [isDemoSession]);
 
   const nodeTypesParam = useMemo(
     () => (activeNodeTypes.size < DEFAULT_NODE_TYPES.length ? Array.from(activeNodeTypes) : undefined),
@@ -252,6 +294,20 @@ export default function App() {
       expandSnapshotsRef.current = [];
       setExpandedNodeIds(new Set());
       try {
+        if (isDemoSession && currentUser) {
+          const ds = loadDemoState();
+          setDemoState(ds);
+          const res = demoOverview(ds, currentUser.role, targetLevel, sys);
+          if (reqId !== overviewReqRef.current) return;
+          setRawNodes(res.nodes);
+          setRawEdges(res.edges);
+          setTruncated(false);
+          setPageOffset(0);
+          setHasMore(false);
+          setNextCursor(null);
+          setCurrentCursor(null);
+          return;
+        }
         const limit = targetLevel === 'variable' ? 80 : 140;
         const res =
           nodeTypesParam || relTypesParam || cursor
@@ -283,7 +339,7 @@ export default function App() {
         }
       }
     },
-    [nodeTypesParam, relTypesParam],
+    [currentUser, isDemoSession, nodeTypesParam, relTypesParam],
   );
 
   useEffect(() => {
@@ -301,6 +357,14 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const bootstrapSession = async () => {
+      const savedDemoRole = getActiveDemoRole();
+      if (savedDemoRole) {
+        setDemoState(loadDemoState());
+        setCurrentUser(getDemoUser(savedDemoRole));
+        setAuthModalOpen(false);
+        setAuthReady(true);
+        return;
+      }
       const token = getAuthToken();
       if (!token) {
         setCurrentUser(null);
@@ -412,6 +476,12 @@ export default function App() {
     setInspectorOpen(true);
     setDetailsLoading(true);
     try {
+      if (isDemoSession && currentUser) {
+        const det = demoNodeDetails(loadDemoState(), currentUser.role, nodeId);
+        if (reqId !== detailsReqRef.current) return;
+        setDetails(det);
+        return;
+      }
       const det = await api.nodeDetails(nodeId);
       if (reqId !== detailsReqRef.current) return;
       setDetails(det);
@@ -423,7 +493,7 @@ export default function App() {
         setDetailsLoading(false);
       }
     }
-  }, []);
+  }, [currentUser, isDemoSession]);
 
   const mergeSubgraph = useCallback((nodes: GraphNode[], edges: GraphEdge[]) => {
     setRawNodes((prev) => {
@@ -447,9 +517,11 @@ export default function App() {
       const snapshotTruncated = truncated;
       try {
         const sub =
-          nodeTypesParam || relTypesParam || cursor
-            ? await api.expand(nodeId, 50, offset, nodeTypesParam, relTypesParam, cursor)
-            : await api.expand(nodeId, 50, offset);
+          isDemoSession && currentUser
+            ? demoExpand(loadDemoState(), currentUser.role, nodeId)
+            : nodeTypesParam || relTypesParam || cursor
+              ? await api.expand(nodeId, 50, offset, nodeTypesParam, relTypesParam, cursor)
+              : await api.expand(nodeId, 50, offset);
         const existingNodeIds = new Set(snapshotNodes.map((n) => n.id));
         const existingEdgeIds = new Set(snapshotEdges.map((e) => e.id));
         const addsElements =
@@ -489,7 +561,7 @@ export default function App() {
         setGraphError(err instanceof Error ? err.message : 'Failed to expand node');
       }
     },
-    [handleSelectNode, mergeSubgraph, nodeTypesParam, rawEdges, rawNodes, relTypesParam, truncated],
+    [currentUser, handleSelectNode, isDemoSession, mergeSubgraph, nodeTypesParam, rawEdges, rawNodes, relTypesParam, truncated],
   );
 
   const handleCollapseExpanded = useCallback(() => {
@@ -523,6 +595,12 @@ export default function App() {
     }
     setGraphError(null);
     try {
+      if (isDemoSession && currentUser) {
+        const results = demoSearch(loadDemoState(), currentUser.role, trimmed);
+        setSearchResults(results);
+        setSearchStatus(results.length > 0 ? 'results' : 'no_match');
+        return;
+      }
       const res = await api.search(trimmed, undefined, 30, systemFilter || undefined);
       setSearchResults(res.results);
       setSearchStatus(res.results.length > 0 ? 'results' : 'no_match');
@@ -544,7 +622,10 @@ export default function App() {
     setGraphError(null);
     setAiResponse(null);
     try {
-      const res = await api.impact(nodeId, impactDirection, impactDepth);
+      const res =
+        isDemoSession && currentUser
+          ? demoImpact(loadDemoState(), currentUser.role, nodeId, impactDirection)
+          : await api.impact(nodeId, impactDirection, impactDepth);
       if (reqId !== impactReqRef.current) return;
       setImpactData(res);
       setRawNodes(res.subgraph.nodes);
@@ -579,7 +660,14 @@ export default function App() {
     setDetails(null);
     try {
       const qText = aiQuestion.trim();
-      const res = systemFilter ? await api.askAI(qText, systemFilter) : await api.askAI(qText);
+      let res: AIQueryResponse;
+      if (isDemoSession && currentUser) {
+        const demoRes = demoAiQuery(currentUser.role, qText);
+        setDemoState(demoRes.nextState);
+        res = demoRes.response;
+      } else {
+        res = systemFilter ? await api.askAI(qText, systemFilter) : await api.askAI(qText);
+      }
       if (reqId !== aiReqRef.current) return;
       setAiResponse(res);
       if (res.resolvedEntities.length > 0) {
@@ -650,8 +738,8 @@ export default function App() {
     [aiResponse],
   );
 
-  const canIngest = currentUser?.role === 'operator' || currentUser?.role === 'admin';
-  const canAdmin = currentUser?.role === 'admin';
+  const canIngest = !isDemoSession && (currentUser?.role === 'operator' || currentUser?.role === 'admin');
+  const canAdmin = !isDemoSession && currentUser?.role === 'admin';
 
   const openNeo4jModal = async () => {
     if (!canAdmin) {
@@ -782,24 +870,73 @@ export default function App() {
             {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
             <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
           </button>
-          <button
-            type="button"
-            className={`status-pill ${health === null ? '' : health.neo4j.connected ? 'ok' : 'bad'}`}
-            style={{ cursor: canAdmin ? 'pointer' : 'default' }}
-            onClick={() => {
-              if (canAdmin) void openNeo4jModal();
-            }}
-            title={
-              health === null
-                ? 'Waking backend service...'
-                : canAdmin
-                  ? 'Inspect live Neo4j connection & schema'
-                  : 'Neo4j health status (Administrator role required for schema diagnostics)'
-            }
-          >
-            <Database size={13} />
-            {health === null ? 'Waking backend...' : health.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
-          </button>
+          {isDemoSession && currentUser ? (
+            <>
+              <button
+                type="button"
+                className="status-pill ok"
+                onClick={() => setDemoCollabOpen(true)}
+                title="Open isolated per-device Demo Sandbox controls"
+              >
+                <Shield size={13} /> Demo Sandbox
+              </button>
+              <select
+                aria-label="Switch Demo Role"
+                className="btn-secondary-sm"
+                value={currentUser.role}
+                onChange={(e) => {
+                  const nextRole = e.target.value as 'viewer' | 'operator' | 'admin';
+                  setActiveDemoRole(nextRole);
+                  setCurrentUser(getDemoUser(nextRole));
+                  setDetails(null);
+                  setImpactData(null);
+                  setAiResponse(null);
+                }}
+              >
+                <option value="viewer">Demo: Viewer</option>
+                <option value="operator">Demo: Operator</option>
+                <option value="admin">Demo: Admin</option>
+              </select>
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                onClick={() => {
+                  setActiveDemoRole(null);
+                  setDemoCollabOpen(false);
+                  setCurrentUser(null);
+                  setRawNodes([]);
+                  setRawEdges([]);
+                  setStats(null);
+                  setSelectedId(null);
+                  setDetails(null);
+                  setImpactData(null);
+                  setAiResponse(null);
+                  setAuthModalOpen(true);
+                }}
+              >
+                Exit Demo
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className={`status-pill ${health === null ? '' : health.neo4j.connected ? 'ok' : 'bad'}`}
+              style={{ cursor: canAdmin ? 'pointer' : 'default' }}
+              onClick={() => {
+                if (canAdmin) void openNeo4jModal();
+              }}
+              title={
+                health === null
+                  ? 'Waking backend service...'
+                  : canAdmin
+                    ? 'Inspect live Neo4j connection & schema'
+                    : 'Neo4j health status (Administrator role required for schema diagnostics)'
+              }
+            >
+              <Database size={13} />
+              {health === null ? 'Waking backend...' : health.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
+            </button>
+          )}
           {canIngest && (
             <button type="button" className="btn-secondary-sm" onClick={() => setIngestOpen(true)}>
               <UploadCloud size={14} /> Ingest Project
@@ -1133,6 +1270,30 @@ export default function App() {
       )}
 
       <AboutTeamModal open={aboutModalOpen} onClose={() => setAboutModalOpen(false)} />
+
+      {isDemoSession && currentUser && (
+        <DemoCollabModal
+          open={demoCollabOpen}
+          role={currentUser.role}
+          state={demoState}
+          onStateChange={(next) => {
+            setDemoState(next);
+            void refreshMetadata();
+            void loadOverview(level, programFilter, 0, systemFilter, null);
+          }}
+          onReset={() => {
+            const fresh = resetDemoState();
+            setDemoState(fresh);
+            setSelectedId(null);
+            setDetails(null);
+            setImpactData(null);
+            setAiResponse(null);
+            void refreshMetadata();
+            void loadOverview(level, programFilter, 0, systemFilter, null);
+          }}
+          onClose={() => setDemoCollabOpen(false)}
+        />
+      )}
     </div>
   );
 }

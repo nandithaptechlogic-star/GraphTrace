@@ -413,27 +413,11 @@ def login(payload: LoginRequest, store: AuthStore = Depends(get_auth_store)):
 
 
 @router.post("/demo")
-def demo_operator_login(
-    settings: Settings = Depends(get_settings),
-    store: AuthStore = Depends(get_auth_store),
-):
-    if not settings.auth_demo_viewer_enabled:
-        raise HTTPException(status_code=403, detail="Demo operator login is disabled.")
-    user_rec = store.get_user("ingestor")
-    if not user_rec or user_rec.get("disabled") or user_rec.get("role") != "operator":
-        raise HTTPException(status_code=404, detail="Demo operator account is unavailable.")
-    operator = AuthenticatedUser(
-        username=user_rec["username"],
-        display_name=user_rec["displayName"],
-        role=user_rec["role"],
-        allowed_projects=user_rec["allowedProjects"],
+def demo_operator_login():
+    raise HTTPException(
+        status_code=403,
+        detail="Live database access is restricted to registered accounts. Use the isolated browser Demo Sandbox for passwordless Admin, Operator, or Viewer previews.",
     )
-    return {
-        "accessToken": store.issue_token(operator),
-        "tokenType": "bearer",
-        "expiresIn": store.settings.auth_token_ttl_sec,
-        "user": operator.to_public_dict(),
-    }
 
 
 @router.post("/logout")

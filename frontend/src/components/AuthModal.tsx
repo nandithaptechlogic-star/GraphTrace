@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { KeyRound, LogIn, LogOut, Shield, UserCheck, X } from 'lucide-react';
 import { api } from '../api/client';
-import type { AuthUser } from '../types/graph';
+import { getDemoUser, loadDemoState, setActiveDemoRole } from '../demo/demoSandbox';
+import type { AuthUser, UserRole } from '../types/graph';
 
 interface AuthModalProps {
   open: boolean;
@@ -62,19 +63,13 @@ export function AuthModal({
     }
   };
 
-  const handleDemoViewer = async () => {
-    setLoading(true);
+  const handleStartDemo = (role: UserRole) => {
     setError(null);
     setNotice(null);
-    try {
-      const res = await api.demoLogin();
-      onAuthenticated(res.user);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo operator sign-in failed');
-    } finally {
-      setLoading(false);
-    }
+    loadDemoState();
+    setActiveDemoRole(role);
+    onAuthenticated(getDemoUser(role));
+    onClose();
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -163,14 +158,37 @@ export function AuthModal({
               <LogIn size={14} /> {loading ? 'Authenticating...' : 'Sign In'}
             </button>
             {demoViewerEnabled && (
-              <button
-                type="button"
-                className="btn-secondary-sm"
-                disabled={loading}
-                onClick={() => void handleDemoViewer()}
-              >
-                <UserCheck size={14} /> Explore Workspace (Operator Demo)
-              </button>
+              <div className="stack-sm" style={{ marginTop: 4 }}>
+                <div className="muted-text" style={{ fontSize: 11, textAlign: 'center' }}>
+                  Try isolated browser demo (per device — never touches live DB):
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary-sm"
+                    disabled={loading}
+                    onClick={() => handleStartDemo('viewer')}
+                  >
+                    Demo Viewer
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary-sm"
+                    disabled={loading}
+                    onClick={() => handleStartDemo('operator')}
+                  >
+                    Demo Operator
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary-sm"
+                    disabled={loading}
+                    onClick={() => handleStartDemo('admin')}
+                  >
+                    Demo Admin
+                  </button>
+                </div>
+              </div>
             )}
           </form>
         ) : (

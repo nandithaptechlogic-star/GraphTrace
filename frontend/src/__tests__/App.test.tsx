@@ -677,37 +677,22 @@ describe('CogniVex App UI & State Regression Suite', () => {
     expect(screen.queryByTestId('graph-minimap')).not.toBeInTheDocument();
   });
 
-  it('supports Explore Workspace (Operator Demo) sign-in when backend advertises demoViewerEnabled', async () => {
-    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-    vi.spyOn(api, 'health').mockResolvedValue({
-      status: 'ok',
-      service: 'cognivex',
-      ai_provider: 'ollama',
-      demoViewerEnabled: true,
-      neo4j: { connected: true, database: 'neo4j', uri_scheme: 'bolt' },
-    });
-    const demoSpy = vi.spyOn(api, 'demoLogin').mockResolvedValue({
-      accessToken: 'demo-operator-jwt',
-      tokenType: 'bearer',
-      expiresIn: 3600,
-      user: {
-        username: 'ingestor',
-        displayName: 'Pipeline Operator',
-        role: 'operator',
-        allowedProjects: ['*'],
-        permissions: ['graph:read', 'ai:query', 'impact:read', 'ingest:write', 'project:delete'],
-      },
-    });
+  it('supports isolated 3-role browser Demo Sandbox without calling live DB backend', async () => {
+    localStorage.clear();
+    const demoSpy = vi.spyOn(api, 'demoLogin');
+    const overviewSpy = vi.spyOn(api, 'overview');
 
     render(<App />);
     const loginBtns = await screen.findAllByRole('button', { name: /^Login$/i });
     fireEvent.click(loginBtns[0]);
-    const demoBtn = await screen.findByRole('button', { name: /Explore Workspace \(Operator Demo\)/i });
-    fireEvent.click(demoBtn);
+    expect(await screen.findByRole('button', { name: /^Demo Viewer$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Demo Operator$/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Demo Admin$/i }));
 
-    await waitFor(() => expect(demoSpy).toHaveBeenCalled());
-    await waitFor(() => expect(api.overview).toHaveBeenCalled());
-    expect(screen.getByRole('button', { name: /Ingest Project/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Demo Sandbox/i })).toBeInTheDocument();
+    expect(demoSpy).not.toHaveBeenCalled();
+    expect(overviewSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /Ingest Project/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Admin$/i })).not.toBeInTheDocument();
   });
 
