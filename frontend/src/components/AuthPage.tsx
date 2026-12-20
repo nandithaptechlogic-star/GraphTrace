@@ -34,7 +34,7 @@ export function AuthPage({
               <circle cx="15" cy="14" r="2.2" fill="currentColor" />
             </svg>
           </div>
-          <span className="brand-title">CogniVex</span>
+          <span className="brand-title">GraphTrace</span>
         </div>
 
         <nav className="site-nav-links" aria-label="Authentication navigation">

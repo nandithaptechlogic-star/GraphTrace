@@ -855,7 +855,7 @@ export default function App() {
               <circle cx="15" cy="14" r="2.2" fill="currentColor" />
             </svg>
           </div>
-          <div className="brand-title">CogniVex</div>
+          <div className="brand-title">GraphTrace</div>
         </div>
 
         <form
