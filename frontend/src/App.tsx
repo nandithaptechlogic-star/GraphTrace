@@ -142,12 +142,32 @@ export default function App() {
   useEffect(() => {
     const syncHash = () => {
       const h = window.location.hash.toLowerCase();
-      if (h === '#/login' || h === '#login') setUnauthView('login');
-      else if (h === '#/signup' || h === '#signup' || h === '#/register') setUnauthView('register');
-      else if (h === '' || h === '#') setUnauthView('landing');
+      if (h === '#/login' || h === '#login') {
+        setUnauthView('login');
+      } else if (h === '#/signup' || h === '#signup' || h === '#/register') {
+        setUnauthView('register');
+      } else if (h === '' || h === '#') {
+        setUnauthView('landing');
+        if (getActiveDemoRole()) {
+          setActiveDemoRole(null);
+          setDemoCollabOpen(false);
+          setCurrentUser(null);
+          setRawNodes([]);
+          setRawEdges([]);
+          setStats(null);
+          setSelectedId(null);
+          setDetails(null);
+          setImpactData(null);
+          setAiResponse(null);
+        }
+      }
     };
     window.addEventListener('hashchange', syncHash);
-    return () => window.removeEventListener('hashchange', syncHash);
+    window.addEventListener('popstate', syncHash);
+    return () => {
+      window.removeEventListener('hashchange', syncHash);
+      window.removeEventListener('popstate', syncHash);
+    };
   }, []);
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const attr = document.documentElement.dataset.theme;
@@ -772,7 +792,9 @@ export default function App() {
     setUnauthView(next);
     try {
       const targetHash = next === 'landing' ? '#' : next === 'login' ? '#/login' : '#/signup';
-      window.history.replaceState(null, '', targetHash);
+      if (window.location.hash !== targetHash) {
+        window.history.pushState(null, '', targetHash);
+      }
     } catch {
       // Ignore restricted history APIs
     }
@@ -784,7 +806,14 @@ export default function App() {
       setGraphError(null);
       setWelcomeBanner(welcomeNotice ?? null);
       setAuthModalOpen(false);
-      navigateUnauthView('landing');
+      setUnauthView('landing');
+      try {
+        if (window.location.hash !== '#/workspace') {
+          window.history.pushState(null, '', '#/workspace');
+        }
+      } catch {
+        // Ignore restricted history APIs
+      }
     };
 
     if (unauthView !== 'landing') {
