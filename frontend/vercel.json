@@ -1,6 +1,6 @@
 {
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "https://YOUR_BACKEND_HOST/api/$1" },
+    { "source": "/api/(.*)", "destination": "https://cognivex-explorer.onrender.com/api/$1" },
     { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
   ]
 }

@@ -33,16 +33,22 @@ db_manager = Neo4jManager(settings)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    for warning in settings.get_security_warnings():
+        logging.getLogger("cognivex.security").warning("SECURITY CONFIG: %s", warning)
     get_auth_store(settings)
     db_manager.provision_reader_account()
     yield
     db_manager.close()
 
 
+_is_local = settings.app_env.lower() == "local"
 app = FastAPI(
     title="CogniVex Enterprise Knowledge Graph API",
     version="0.1.0",
     lifespan=lifespan,
+    docs_url="/docs" if _is_local else None,
+    redoc_url="/redoc" if _is_local else None,
+    openapi_url="/openapi.json" if _is_local else None,
 )
 
 app.add_middleware(
@@ -54,7 +60,11 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization", "X-Ingest-Key"],
 )
 
-app.add_middleware(RateLimitAndSecurityMiddleware, requests_per_minute=settings.rate_limit_per_minute)
+app.add_middleware(
+    RateLimitAndSecurityMiddleware,
+    requests_per_minute=settings.rate_limit_per_minute,
+    is_production=not _is_local,
+)
 
 app.include_router(auth_router)
 app.include_router(admin_router)

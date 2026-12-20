@@ -7,6 +7,7 @@ from functools import lru_cache
 import hashlib
 import hmac
 import json
+import logging
 from pathlib import Path
 import re
 import secrets
@@ -858,6 +859,9 @@ def require_role(*allowed_roles: str) -> Callable[[AuthenticatedUser], Authentic
 
     def _dependency(user: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
         if user.role not in allowed:
+            logging.getLogger("cognivex.security").warning(
+                "rbac_denied user=%s role=%s required=%s", user.username, user.role, sorted(allowed)
+            )
             raise HTTPException(
                 status_code=403,
                 detail=f"Role '{user.role}' is not permitted for this operation. Required: {sorted(allowed)}.",

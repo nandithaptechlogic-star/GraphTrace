@@ -81,6 +81,10 @@ def ingest_bundled_samples(
     )
 
 
+MAX_UPLOAD_FILES = 500
+MAX_TOTAL_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MiB aggregate upload cap
+
+
 @router.post("/files", dependencies=[Depends(verify_ingest_key)])
 async def ingest_uploaded_files(
     files: List[UploadFile] = File(...),
@@ -94,9 +98,15 @@ async def ingest_uploaded_files(
     enforce_project_permission(user, system_name)
     if not files:
         raise HTTPException(status_code=400, detail="Upload at least one .cbl, .cob, .cpy, .sql, or .ddl file.")
+    if len(files) > MAX_UPLOAD_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Too many files uploaded ({len(files)}). Maximum allowed per request is {MAX_UPLOAD_FILES}.",
+        )
 
     ensure_schema(db)
     pre_errors = []
+    total_upload_bytes = 0
     with tempfile.TemporaryDirectory(prefix="cognivex_ingest_") as tmpdir:
         tmp_path = Path(tmpdir).resolve()
         accepted = 0
@@ -151,6 +161,12 @@ async def ingest_uploaded_files(
                     }
                 )
                 continue
+            total_upload_bytes += len(raw)
+            if total_upload_bytes > MAX_TOTAL_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Aggregate upload exceeds {MAX_TOTAL_UPLOAD_BYTES // (1024 * 1024)} MB limit.",
+                )
 
             dest = (tmp_path / norm_rel).resolve()
             if not dest.is_relative_to(tmp_path):

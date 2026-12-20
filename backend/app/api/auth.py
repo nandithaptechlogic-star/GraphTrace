@@ -3,10 +3,64 @@
 from __future__ import annotations
 
 import hmac
-from typing import Optional
+import logging
+import threading
+import time
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel, Field
+
+_security_logger = logging.getLogger("cognivex.security")
+_LOGIN_WINDOW_SEC = 300.0
+_LOGIN_MAX_FAILURES = 5
+_login_failures: Dict[str, List[float]] = {}
+_login_lock = threading.Lock()
+
+
+def _check_login_lockout(identifier: str) -> None:
+    key = (identifier or "").strip().lower()
+    if not key:
+        return
+    now = time.monotonic()
+    cutoff = now - _LOGIN_WINDOW_SEC
+    with _login_lock:
+        recent = [t for t in _login_failures.get(key, []) if t >= cutoff]
+        if len(recent) >= _LOGIN_MAX_FAILURES:
+            retry_after = max(1, int(_LOGIN_WINDOW_SEC - (now - recent[0])))
+            _security_logger.warning("auth_lockout identifier=%s retry_after=%s", key, retry_after)
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many failed sign-in attempts. Try again in {retry_after}s.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        if recent:
+            _login_failures[key] = recent
+        elif key in _login_failures:
+            del _login_failures[key]
+
+
+def _record_login_failure(identifier: str) -> None:
+    key = (identifier or "").strip().lower()
+    if not key:
+        return
+    now = time.monotonic()
+    cutoff = now - _LOGIN_WINDOW_SEC
+    with _login_lock:
+        if len(_login_failures) > 1000:
+            stale = [k for k, v in _login_failures.items() if not v or v[-1] < cutoff]
+            for k in stale:
+                del _login_failures[k]
+        recent = [t for t in _login_failures.get(key, []) if t >= cutoff]
+        recent.append(now)
+        _login_failures[key] = recent
+    _security_logger.warning("auth_failed identifier=%s failures=%d", key, len(recent))
+
+
+def _clear_login_failures(identifier: str) -> None:
+    key = (identifier or "").strip().lower()
+    with _login_lock:
+        _login_failures.pop(key, None)
 
 from app.auth.notifications import (
     brevo_is_configured,
@@ -343,9 +397,12 @@ def register_account(
 
 @router.post("/login")
 def login(payload: LoginRequest, store: AuthStore = Depends(get_auth_store)):
+    _check_login_lockout(payload.username)
     user = store.authenticate(payload.username, payload.password)
     if user is None:
+        _record_login_failure(payload.username)
         raise HTTPException(status_code=401, detail="Invalid username/email or password.")
+    _clear_login_failures(payload.username)
     token = store.issue_token(user)
     return {
         "accessToken": token,

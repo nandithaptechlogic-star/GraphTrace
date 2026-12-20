@@ -91,6 +91,25 @@ class Settings(BaseSettings):
             return p
         return (BACKEND_ROOT / p).resolve()
 
+    def get_security_warnings(self) -> List[str]:
+        """Return non-fatal configuration warnings for non-local deployments."""
+        warnings: List[str] = []
+        if self.app_env.lower() == "local":
+            return warnings
+        if self.auth_jwt_secret == _EPHEMERAL_JWT_SECRET:
+            warnings.append("AUTH_JWT_SECRET is unset; using ephemeral secret (sessions reset on restart).")
+        default_pw_fields = (
+            ("AUTH_BOOTSTRAP_VIEWER_PASSWORD", self.auth_bootstrap_viewer_password, "Viewer#Cognivex26"),
+            ("AUTH_BOOTSTRAP_OPERATOR_PASSWORD", self.auth_bootstrap_operator_password, "Operator#Cognivex26"),
+            ("AUTH_BOOTSTRAP_ADMIN_PASSWORD", self.auth_bootstrap_admin_password, "Admin#Cognivex26"),
+        )
+        for env_name, current, default_val in default_pw_fields:
+            if current == default_val:
+                warnings.append(f"{env_name} is using the repository default; rotate in hosting env vars.")
+        if self.cors_origins.strip() == "*":
+            warnings.append("CORS_ORIGINS is set to '*'; restrict to explicit frontend origins.")
+        return warnings
+
 
 @lru_cache
 def get_settings() -> Settings:
