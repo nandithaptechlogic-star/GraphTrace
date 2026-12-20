@@ -2,7 +2,7 @@
 
 **Interactive code & database knowledge graph explorer** built by **Nanditha P**. Turn legacy COBOL, SQL schemas, TypeScript/JavaScript, Python, and Rust repositories into a navigable Neo4j graph with visual impact analysis and grounded plain-English answers — no Cypher required.
 
-[![Live App](https://img.shields.io/badge/Live-cognivex--wine.vercel.app-0ea5e9?style=flat-square)](https://cognivex-wine.vercel.app/)
+[![Live App](https://img.shields.io/badge/Live-graphtrace--app.vercel.app-0ea5e9?style=flat-square)](https://graphtrace-app.vercel.app/)
 [![CI](https://img.shields.io/github/actions/workflow/status/nandithaptechlogic-star/cognivex/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/nandithaptechlogic-star/cognivex/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e?style=flat-square)](LICENSE)
 
@@ -10,7 +10,7 @@
 
 ## Live Demo
 
-- **Web App:** https://cognivex-wine.vercel.app/
+- **Web App:** https://graphtrace-app.vercel.app/
 - **API Health:** https://cognivex-explorer.onrender.com/api/health
 - Click **Try Demo** on the landing page to explore an isolated, per-device 3-role sandbox (**Admin**, **Operator**, **Viewer**) — zero sign-up needed and never touches the live database.
 
