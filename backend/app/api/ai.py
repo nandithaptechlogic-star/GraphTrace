@@ -40,4 +40,19 @@ async def query_knowledge_graph(
         if not payload.project:
             raise HTTPException(status_code=403, detail="Specify an allowed project scope to query the knowledge graph.")
         enforce_project_permission(user, payload.project)
+    if not settings.ai_allow_external and settings.ai_provider.lower() in ("gemini", "openai", "hosted"):
+        # Privacy mode: never send proprietary source context to external LLM APIs.
+        return {
+            "question": payload.question,
+            "status": "ai_unavailable",
+            "intent": "privacy_blocked",
+            "approvedTemplate": "NONE",
+            "resolvedEntities": [],
+            "answer": "External AI is disabled by workspace privacy policy (AI_ALLOW_EXTERNAL=false). No source code or graph data left your environment.",
+            "evidencePaths": [],
+            "citations": [],
+            "subgraph": {"nodes": [], "edges": []},
+            "providerUsed": "disabled-by-privacy-policy",
+            "warning": "External AI disabled via AI_ALLOW_EXTERNAL=false.",
+        }
     return await run_nl_query(payload.question, db=db, settings=settings, project=payload.project)

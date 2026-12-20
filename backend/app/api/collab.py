@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -173,3 +175,19 @@ def get_admin_activity(
     store: CollabStore = Depends(get_collab_store),
 ):
     return {"events": store.list_admin_activity(admin.username, limit=limit)}
+
+
+@router.get("/activity/export")
+def export_admin_activity(
+    limit: int = Query(default=500, ge=1, le=500),
+    admin: AuthenticatedUser = Depends(require_role("admin")),
+    store: CollabStore = Depends(get_collab_store),
+):
+    events = store.list_admin_activity(admin.username, limit=limit)
+    canonical = json.dumps(events, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {
+        "admin": admin.username,
+        "count": len(events),
+        "integritySha256": hashlib.sha256(canonical).hexdigest(),
+        "events": events,
+    }

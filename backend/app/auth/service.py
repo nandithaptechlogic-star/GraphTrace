@@ -856,6 +856,28 @@ class AuthStore:
             company=row["company"] if "company" in keys else None,
         )
 
+    def grant_project_access(self, username: str, project_name: str) -> List[str]:
+        """Add `project_name` to a user's `allowed_projects` (used for self-registered company admin ownership)."""
+        proj = (project_name or "").strip().upper()
+        if not proj:
+            return []
+        uname = username.strip().lower()
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT allowed_projects FROM users WHERE lower(username) = ?", (uname,)).fetchone()
+            if not row:
+                return []
+            current: List[str] = json.loads(row["allowed_projects"])
+            if "*" in current or proj in [p.upper() for p in current]:
+                return current
+            updated = sorted({*(p.upper() for p in current), proj})
+            conn.execute(
+                "UPDATE users SET allowed_projects = ?, updated_at = ? WHERE lower(username) = ?",
+                (json.dumps(updated), now, uname),
+            )
+            conn.commit()
+            return updated
+
     def get_platform_overview(self) -> Dict[str, Any]:
         """Return strictly metadata/counts for website owner (superadmin): NO file, node, or project contents."""
         with self._lock, self._connect() as conn:

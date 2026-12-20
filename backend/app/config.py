@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     graph_query_timeout_sec: float = Field(default=10.0, ge=1.0, le=60.0)
 
     ai_provider: str = "ollama"
+    ai_allow_external: bool = True
     ai_timeout_sec: float = Field(default=45.0, ge=5.0, le=180.0)
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5-coder:7b"

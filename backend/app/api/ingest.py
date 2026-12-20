@@ -10,7 +10,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from app.auth.service import AuthenticatedUser, enforce_project_permission, require_role
+from app.auth.service import AuthStore, AuthenticatedUser, enforce_project_permission, get_auth_store, require_role
 from app.config import Settings, get_settings
 from app.db.neo4j_client import Neo4jManager
 from app.db.schema import ensure_schema
@@ -43,6 +43,30 @@ def verify_ingest_key(
 ) -> None:
     if settings.ingest_api_key and x_ingest_key != settings.ingest_api_key:
         raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Key header.")
+
+
+def _claim_or_enforce_project(
+    user: AuthenticatedUser,
+    project_name: Optional[str],
+    db: Neo4jManager,
+    auth_store: AuthStore,
+) -> None:
+    """Allow a company admin to claim a brand-new project name; enforce scope for existing projects."""
+    target = (project_name or "DEFAULT").strip().upper()
+    if user.role == "admin" and "*" not in user.allowed_projects and target not in [p.upper() for p in user.allowed_projects]:
+        try:
+            existing = db.run_read(
+                "MATCH (n) WHERE toUpper(coalesce(n.projectName, '')) = $proj RETURN count(n) AS cnt",
+                {"proj": target},
+            )
+            count = int(existing[0]["cnt"]) if existing else 0
+        except Exception:
+            count = 1
+        if count == 0:
+            auth_store.grant_project_access(user.username, target)
+            user.allowed_projects.append(target)
+            return
+    enforce_project_permission(user, target)
 
 
 class GitHubIngestRequest(BaseModel):
@@ -275,9 +299,10 @@ def ingest_github_project(
     user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
+    auth_store: AuthStore = Depends(get_auth_store),
 ):
     repo_slug = payload.repo_url.rstrip("/").split("/")[-1].removesuffix(".git")
-    enforce_project_permission(user, payload.system_name or repo_slug)
+    _claim_or_enforce_project(user, payload.system_name or repo_slug, db, auth_store)
     try:
         return ingest_github_repo(
             db=db,
@@ -402,9 +427,10 @@ def submit_github_ingest_job(
     user: AuthenticatedUser = Depends(require_role("operator", "admin")),
     settings: Settings = Depends(get_settings),
     db: Neo4jManager = Depends(get_db_manager),
+    auth_store: AuthStore = Depends(get_auth_store),
 ):
     repo_slug = payload.repo_url.rstrip("/").split("/")[-1].removesuffix(".git")
-    enforce_project_permission(user, payload.system_name or repo_slug)
+    _claim_or_enforce_project(user, payload.system_name or repo_slug, db, auth_store)
     try:
         return ingest_job_manager.submit_github_job(
             db=db,
