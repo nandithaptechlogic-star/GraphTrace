@@ -1005,7 +1005,7 @@ def get_current_user(
     store: AuthStore = Depends(get_auth_store),
 ) -> AuthenticatedUser:
     if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="Authentication required. Sign in to access CogniVex.")
+        raise HTTPException(status_code=401, detail="Authentication required. Sign in to access GraphTrace.")
     token = authorization[7:].strip()
     if not token:
         raise HTTPException(status_code=401, detail="Authentication token is empty.")

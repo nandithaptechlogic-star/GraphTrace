@@ -549,7 +549,6 @@ export function LandingPage({
   const [authDialogMode, setAuthDialogMode] = useState<'login' | 'register' | null>(null);
   const [demoDialogOpen, setDemoDialogOpen] = useState(false);
   const [activeFeatureId, setActiveFeatureId] = useState<string>(KEY_FEATURES[0].id);
-  const [themeSquashTick, setThemeSquashTick] = useState(0);
   const featureTrackRef = useRef<HTMLDivElement | null>(null);
   const [glideStyle, setGlideStyle] = useState<{ top: number; height: number; ready: boolean }>({
     top: 0,
@@ -660,17 +659,21 @@ export function LandingPage({
               {health === null ? 'Waking backend...' : health.neo4j.connected ? 'Neo4j Live' : 'Neo4j Offline'}
             </span>
             <button
-              key={themeSquashTick}
               type="button"
-              className={`icon-btn glass-icon-btn theme-squash-btn ${themeSquashTick > 0 ? 'is-squashing' : ''}`}
+              role="switch"
+              aria-checked={theme === 'dark'}
+              className={`pill-squash-toggle ${theme === 'dark' ? 'is-dark' : 'is-light'}`}
               aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
               title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              onClick={() => {
-                setThemeSquashTick((t) => t + 1);
-                onToggleTheme();
-              }}
+              onClick={onToggleTheme}
             >
-              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+              <span className="pill-squash-icon is-sun" aria-hidden="true">
+                <Sun size={11} />
+              </span>
+              <span className="pill-squash-icon is-moon" aria-hidden="true">
+                <Moon size={11} />
+              </span>
+              <span className="pill-squash-knob" aria-hidden="true" />
             </button>
           </div>
         </header>

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: cognivex-explorer
+    name: graphtrace-api
     runtime: docker
     dockerfilePath: ./infra/Dockerfile
     dockerContext: .
@@ -38,6 +38,6 @@ services:
       - key: BREVO_SENDER_EMAIL
         sync: false
       - key: BREVO_SENDER_NAME
-        value: CogniVex
+        value: GraphTrace
       - key: INGEST_API_KEY
         generateValue: true

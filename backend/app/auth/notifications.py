@@ -112,7 +112,7 @@ def _send_email_brevo(
             "status": "failed",
             "detail": "BREVO_API_KEY is set, but BREVO_SENDER_EMAIL is missing in backend/.env. Set a verified Brevo sender address.",
         }
-    sender_name = (settings.brevo_sender_name or "CogniVex").strip() or "CogniVex"
+    sender_name = (settings.brevo_sender_name or "GraphTrace").strip() or "GraphTrace"
 
     try:
         with httpx.Client(timeout=12.0) as client:
@@ -164,7 +164,7 @@ def _send_email_smtp(settings: Settings, to_email: str, subject: str, text_body:
     sender = (settings.smtp_from or settings.smtp_user).strip()
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = f"CogniVex <{sender}>"
+    msg["From"] = f"GraphTrace <{sender}>"
     msg["To"] = to_email
     msg.set_content(text_body)
     msg.add_alternative(html_body, subtype="html")
@@ -218,39 +218,39 @@ def send_verification_email(
     ttl_minutes = max(1, round(ttl_sec / 60))
     text_body = (
         f"Hi {username},\n\n"
-        f"Your CogniVex verification code for the {role} account is: {code}\n"
+        f"Your GraphTrace verification code for the {role} account is: {code}\n"
         f"This code expires in {ttl_minutes} minutes and can only be used once.\n\n"
         f"If you did not request this account, you can safely ignore this email."
     )
     html_body = (
         f"<div style='font-family:Segoe UI,sans-serif;max-width:520px;margin:0 auto;padding:20px;background:#0f172a;color:#e2e8f0;border-radius:10px;'>"
-        f"<h2 style='margin:0 0 12px;color:#ffffff;'>CogniVex Account Verification</h2>"
+        f"<h2 style='margin:0 0 12px;color:#ffffff;'>GraphTrace Account Verification</h2>"
         f"<p style='margin:0 0 12px;'>Hi <strong>{safe_user}</strong>, enter this 6-digit OTP to create your <strong>{safe_role}</strong> account:</p>"
         f"<div style='font-size:28px;font-weight:700;letter-spacing:6px;padding:14px 18px;background:#1e293b;color:#a5b4fc;border-radius:8px;text-align:center;'>{safe_code}</div>"
         f"<p style='margin:14px 0 0;font-size:13px;color:#94a3b8;'>Expires in {ttl_minutes} minutes. Single-use only (max 5 attempts).</p>"
         f"</div>"
     )
-    return _send_email(settings, to_email, username, "Your CogniVex verification code", text_body, html_body)
+    return _send_email(settings, to_email, username, "Your GraphTrace verification code", text_body, html_body)
 
 
 def send_welcome_email(settings: Settings, to_email: str, username: str, role: str) -> Dict[str, str]:
     safe_user = html.escape(username)
     safe_role = html.escape(role)
     text_body = (
-        f"Welcome to CogniVex, {username}!\n\n"
+        f"Welcome to GraphTrace, {username}!\n\n"
         f"Your {role} workspace account is now active.\n"
         f"You can sign in to explore Neo4j enterprise knowledge graphs, dependency traces, impact analysis, and plain-English queries.\n\n"
-        f"— Team CogniVex"
+        f"— GraphTrace"
     )
     html_body = (
         f"<div style='font-family:Segoe UI,sans-serif;max-width:520px;margin:0 auto;padding:20px;background:#0f172a;color:#e2e8f0;border-radius:10px;'>"
-        f"<h2 style='margin:0 0 12px;color:#ffffff;'>Welcome to CogniVex</h2>"
+        f"<h2 style='margin:0 0 12px;color:#ffffff;'>Welcome to GraphTrace</h2>"
         f"<p style='margin:0 0 10px;'>Hi <strong>{safe_user}</strong>, your <strong>{safe_role}</strong> account is active.</p>"
         f"<p style='margin:0 0 10px;'>Sign in to explore COBOL systems, SQL schemas, and polyglot codebases inside the interactive knowledge graph workbench.</p>"
-        f"<p style='margin:16px 0 0;font-size:13px;color:#94a3b8;'>— Team CogniVex</p>"
+        f"<p style='margin:16px 0 0;font-size:13px;color:#94a3b8;'>— GraphTrace</p>"
         f"</div>"
     )
-    return _send_email(settings, to_email, username, f"Welcome to CogniVex, {username}", text_body, html_body)
+    return _send_email(settings, to_email, username, f"Welcome to GraphTrace, {username}", text_body, html_body)
 
 
 def send_verification_sms(settings: Settings, to_phone: str, code: str, ttl_sec: int = 300) -> Dict[str, str]:
@@ -274,7 +274,7 @@ def send_verification_sms(settings: Settings, to_phone: str, code: str, ttl_sec:
                 data={
                     "To": to_phone,
                     "From": from_num,
-                    "Body": f"CogniVex verification code: {code}. Valid for {ttl_minutes} minutes.",
+                    "Body": f"GraphTrace verification code: {code}. Valid for {ttl_minutes} minutes.",
                 },
             )
         if 200 <= resp.status_code < 300:

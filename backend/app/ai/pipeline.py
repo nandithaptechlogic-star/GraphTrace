@@ -981,7 +981,7 @@ async def _hybrid_plan_intent(
     if ai.name == "none" or fallback_intent != "program_summary" or tokens:
         return fallback_intent, tokens
     planner_sys = (
-        "You are a strict query-intent router for CogniVex. "
+        "You are a strict query-intent router for GraphTrace. "
         "Return JSON: {\"intent\": <one of allowed intents>, \"entities\": [<uppercase entity names>]}. "
         f"Allowed intents: {sorted(ALLOWED_PLANNED_INTENTS)}. Never output Cypher."
     )
@@ -1179,7 +1179,7 @@ async def run_nl_query(
         warning = "AI_PROVIDER is set to 'none'; displaying deterministic graph-grounded explanation."
     else:
         system_prompt = (
-            "You are CogniVex, an enterprise knowledge graph analyst. "
+            "You are GraphTrace, an enterprise knowledge graph analyst. "
             "Answer the user's question in clear plain-English sentences or concise bullet points using ONLY the facts in EVIDENCE. "
             "Do NOT output JSON, YAML, or code blocks. "
             "Never invent programs, modules, variables, rules, file names, or line numbers. "
